@@ -14,6 +14,7 @@ public sealed class UserSettings
     public string Default7zMethod {get;set;}="LZMA2";
     public string DefaultZipMethod {get;set;}="Deflate";
     public Dictionary<string,string> FormatIcons {get;set;}=[];
+    public string DoubleClickAction {get;set;}="open";
     public bool AutoCheckUpdates {get;set;}=true;
     public int UpdateCheckIntervalMinutes {get;set;}=1440;
     public DateTime LastUpdateCheckUtc {get;set;}
@@ -35,6 +36,7 @@ public sealed class UserSettings
         value.DefaultFormat=NormalizeFormat(value.DefaultFormat);
         value.Default7zMethod=CompressionMethods.Normalize("7z",value.Default7zMethod)??CompressionMethods.Default("7z");
         value.DefaultZipMethod=CompressionMethods.Normalize("zip",value.DefaultZipMethod)??CompressionMethods.Default("zip");
+        value.DoubleClickAction=NormalizeDoubleClick(value.DoubleClickAction);
         if(!UpdateIntervals.Contains(value.UpdateCheckIntervalMinutes))value.UpdateCheckIntervalMinutes=1440;
         value.baseline=Serialize(value);return value;
     }
@@ -87,9 +89,19 @@ public sealed class UserSettings
     {
         Theme=value.Theme;Language=value.Language;IconPath=value.IconPath;FormatIconTheme=value.FormatIconTheme;
         DefaultFormat=value.DefaultFormat;Default7zMethod=value.Default7zMethod;DefaultZipMethod=value.DefaultZipMethod;
+        DoubleClickAction=value.DoubleClickAction;
         FormatIcons=value.FormatIcons;Recent=value.Recent;AutoCheckUpdates=value.AutoCheckUpdates;
         UpdateCheckIntervalMinutes=value.UpdateCheckIntervalMinutes;LastUpdateCheckUtc=value.LastUpdateCheckUtc;
         baseline=Serialize(this);
+    }
+    public static string NormalizeDoubleClick(string? value)=>string.Equals(value,"smart-extract",StringComparison.OrdinalIgnoreCase)?"smart-extract":"open";
+    private static readonly string[] ArchiveExtensions=[".7z",".zip",".rar",".tar",".gz",".xz",".bz2",".iso",".001",".zst",".zstd",".tzst",".lz4"];
+    // Explorer double-click launches the exe with the file path. Right-click open and in-app commands use other launches.
+    public static string[]? SmartExtractLaunch(IReadOnlyList<string> args,string? setting,Func<string,bool> exists)
+    {
+        if(NormalizeDoubleClick(setting)!="smart-extract"||args.Count==0||args[0].StartsWith('-'))return null;
+        var archives=args.Where(path=>ArchiveExtensions.Contains(Path.GetExtension(path),StringComparer.OrdinalIgnoreCase)&&exists(path)).ToArray();
+        return archives.Length==0?null:archives;
     }
     internal bool TryReserveUpdateCheck(DateTime now,bool manual)
     {

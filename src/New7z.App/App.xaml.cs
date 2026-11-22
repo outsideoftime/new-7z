@@ -21,6 +21,10 @@ public partial class App:Application
             catch(Exception ex){taskWindow=new ShellTaskWindow(null,ex.Message);taskWindow.Activate();}
             return;
         }
+        if(UserSettings.SmartExtractLaunch(command,settings.DoubleClickAction,File.Exists) is {Length:>0} archives)
+        {
+            taskWindow=new ShellTaskWindow(new ShellRequest("extract-named",archives));taskWindow.Activate();return;
+        }
         Window=new MainWindow(startupSettings:settings);Window.Activate();
     }
 }

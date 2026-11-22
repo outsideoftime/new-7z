@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using New7z.Core;
 using static New7z.Core.Loc;
@@ -42,6 +43,7 @@ public sealed partial class MainWindow
         },true));
         card.Children.Add(Text(T("默认程序由你在 Windows 设置中确认，不会强制替换现有选择。","You confirm default apps in Windows Settings; New7z never forces a replacement."),12));
         panel.Children.Add(Card(card));
+        AddDoubleClickSettings(panel);
     }
     private void AddAssociationSettings(StackPanel panel)
     {
@@ -64,5 +66,20 @@ public sealed partial class MainWindow
         },true));
         card.Children.Add(Text(T("默认程序由你在 Windows 设置中确认，不会强制替换现有选择。","You confirm default apps in Windows Settings; New7z never forces a replacement."),12));
         card.Children.Add(feedback);panel.Children.Add(Card(card));
+        AddDoubleClickSettings(panel);
+    }
+    private void AddDoubleClickSettings(StackPanel panel)
+    {
+        var actions=new[]{"open","smart-extract"};
+        var choice=new ComboBox{Header=T("双击压缩包","Double-click an archive"),ItemsSource=new[]{T("打开压缩包","Open the archive"),T("智能解压","Smart Extract")},SelectedIndex=Math.Max(0,Array.IndexOf(actions,UserSettings.NormalizeDoubleClick(settings.DoubleClickAction))),HorizontalAlignment=HorizontalAlignment.Stretch};
+        choice.SelectionChanged+=(_,_)=>
+        {
+            var value=actions[choice.SelectedIndex];
+            if(value==settings.DoubleClickAction)return;
+            settings.DoubleClickAction=value;settings.Save();
+        };
+        var section=Stack(12);section.Children.Add(choice);
+        section.Children.Add(Text(T("只在资源管理器里双击已关联的压缩包时生效。右键「用 New7z 打开」和应用里打开不变。","Applies only when you double-click an associated archive in Explorer. Open with New7z and opening inside the app stay the same."),12));
+        panel.Children.Add(Card(section));
     }
 }

@@ -1022,7 +1022,7 @@ public sealed partial class MainWindow:Window
             ("compression","",T("压缩","Compression"),T("默认压缩格式和压缩方法","Default archive format and compression method")),
             ("explorer","",T("右键菜单","Context menu"),T("资源管理器菜单命令和任务弹出窗口","Explorer menu commands and the task popup")),
             ("appearance","",T("外观与图标","Appearance and icons"),T("应用内品牌图标和压缩格式图标","In-app brand and archive format icons")),
-            ("associations","",T("文件关联","File associations"),T("默认应用和打开方式","Default apps and Open with")),
+            ("associations","",T("文件关联","File associations"),T("默认应用、打开方式和双击行为","Default apps, Open with and double-click")),
             ("about","",T("关于","About"),T("版本、许可和引擎信息","Version, license and engine"))})
             rows.Children.Add(SettingsCategoryRow(category,glyph,title,description));
         panel.Children.Add(rows);

@@ -4,7 +4,9 @@ using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
@@ -42,6 +44,8 @@ public sealed partial class MainWindow:Window
     private ArchiveJob? dragJob;
     private StackPanel? sharedTaskHost;
     private Border? tasksEmptyCard;
+    private Button? clearTaskHistoryButton;
+    private bool sharedHasEnded;
     private DispatcherTimer? taskRefreshTimer;
     private readonly List<(ArchiveJob Job,Action<ArchiveJob> Handler)> taskSubscriptions=[];
     private readonly List<string> startupFiles=[];
@@ -55,21 +59,15 @@ public sealed partial class MainWindow:Window
         settings=startupSettings??UserSettings.Load();
         Loc.Language=Loc.Resolve(settings.Language);
         InitializeComponent();Title="New7z";ExtendsContentIntoTitleBar=true;SetTitleBar(TitleBar);
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(1320,880));
+        PlaceInitialWindow();Navigation.IsPaneOpen=settings.PaneExpanded;
         AppWindow.Closing+=OnClosing;
         initialized=true;Root.ActualThemeChanged+=(_,_)=>WindowAppearance.ApplyCaptionButtons(AppWindow,Root.ActualTheme);
-        ApplyLanguage();ApplyTheme();ApplyIcon();WindowAppearance.ApplyIcon(this);ShowHome();
+        ApplyLanguage();ApplyTheme();ApplyIcon();ShowHome();
         Root.AllowDrop=true;Root.DragOver+=(_,e)=>UpdateDragOver(e);Root.Drop+=FilesDropped;
         Root.Loaded+=async(_,_)=>{
-            // The built-in settings item only exists once the NavigationView has loaded.
-            ApplyLanguage();Root.UpdateLayout();AlignContentLayer();Root.SizeChanged+=(_,_)=>AlignContentLayer();
-            // The pane can still be playing its startup transition when Loaded fires; a
-            // transform measured then includes that offset. Re-run once it settles.
-            var alignTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(500)};
-            alignTimer.Tick+=(_,_)=>{alignTimer.Stop();AlignContentLayer();};alignTimer.Start();
-            var scale=Root.XamlRoot.RasterizationScale;var area=DisplayArea.GetFromWindowId(AppWindow.Id,DisplayAreaFallback.Primary).WorkArea;
-            var width=Math.Min((int)(1240*scale),area.Width-60);var height=Math.Min((int)(820*scale),area.Height-60);
-            AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(area.X+(area.Width-width)/2,area.Y+(area.Height-height)/2,width,height));
+            ApplyLanguage();
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,()=>WindowAppearance.ApplyIcon(this));
+            AppWindow.Changed+=(_,e)=>{if(e.DidSizeChange||e.DidPresenterChange)ScheduleRememberWindow();};
             var launchArgs=Environment.GetCommandLineArgs().Skip(1).ToArray();
             if(launchArgs.Length==2&&launchArgs[0]=="--measure-startup")
             {
@@ -100,6 +98,18 @@ public sealed partial class MainWindow:Window
             StartAutomaticUpdates();
         };
     }
+    private void PlaceInitialWindow()
+    {
+        var dpi=GetDpiForWindow(Hwnd);var scale=dpi>0?dpi/96d:1d;
+        var area=DisplayArea.GetFromWindowId(AppWindow.Id,DisplayAreaFallback.Primary).WorkArea;
+        var rememberWindow=!IsAutomationLaunch();
+        var dip=rememberWindow?UserSettings.FitWindow(settings.WindowWidth,settings.WindowHeight,(int)((area.Width-32)/scale),(int)((area.Height-32)/scale)):null;
+        var width=Math.Min((int)Math.Round((dip?.Width??1240)*scale),area.Width-32);
+        var height=Math.Min((int)Math.Round((dip?.Height??820)*scale),area.Height-32);
+        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(area.X+(area.Width-width)/2,area.Y+(area.Height-height)/2,width,height));
+        if(rememberWindow&&settings.WindowMaximized&&AppWindow.Presenter is OverlappedPresenter presenter)presenter.Maximize();
+    }
+    [DllImport("user32.dll",ExactSpelling=true)] private static extern uint GetDpiForWindow(nint hwnd);
     private static void CleanupTempCaches()
     {
         try
@@ -117,21 +127,6 @@ public sealed partial class MainWindow:Window
             }
         }
         catch{}
-    }
-    // The content card starts level with the first navigation item and ends level with
-    // the Settings item instead of sitting a few pixels above both.
-    private void AlignContentLayer()
-    {
-        if(ContentLayer.Parent is not FrameworkElement host||Navigation.MenuItems.OfType<NavigationViewItem>().FirstOrDefault() is not { } first||Navigation.SettingsItem is not NavigationViewItem settings)return;
-        if(first.ActualHeight<=0||settings.ActualHeight<=0||host.ActualHeight<=0)return;
-        var top=first.TransformToVisual(host).TransformPoint(new Windows.Foundation.Point(0,0)).Y;
-        var settingsBottom=settings.TransformToVisual(host).TransformPoint(new Windows.Foundation.Point(0,settings.ActualHeight)).Y;
-        var bottom=host.ActualHeight-settingsBottom;
-        // A transform read during the pane's startup transition reports the animated
-        // offset; keep the previous margins until the settled values arrive.
-        if(top is < 0 or > 32||bottom is < 0 or > 32)return;
-        var margin=ContentLayer.Margin;
-        ContentLayer.Margin=new Thickness(margin.Left,top,margin.Right,bottom);
     }
     private void ApplyLanguage()
     {
@@ -166,7 +161,7 @@ public sealed partial class MainWindow:Window
     }
     private Image? FormatIcon(string path)
     {
-        var name=System.IO.Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        var name=ArchiveFormats.IconFormatForPath(path);
         var file=FormatIconPath(name);
         return File.Exists(file)?new Image{Width=32,Height=32,Source=new BitmapImage(new Uri(file))}:null;
     }
@@ -181,7 +176,7 @@ public sealed partial class MainWindow:Window
     private void ShowContent(UIElement content)
     {
         searchTimer?.Stop();
-        taskRefreshTimer?.Stop();taskRefreshTimer=null;sharedTaskHost=null;tasksEmptyCard=null;
+        taskRefreshTimer?.Stop();taskRefreshTimer=null;sharedTaskHost=null;tasksEmptyCard=null;clearTaskHistoryButton=null;sharedHasEnded=false;
         sharedTaskViews.Clear();
         foreach(var (job,handler) in taskSubscriptions)job.Updated-=handler;
         taskSubscriptions.Clear();ContentHost.Children.Clear();ContentHost.Children.Add(content);
@@ -204,6 +199,11 @@ public sealed partial class MainWindow:Window
         if(ReferenceEquals(Navigation.SelectedItem,item)){page=name;RenderPage();}
         else Navigation.SelectedItem=item;
     }
+    private void PaneChanged(NavigationView sender,object args)
+    {
+        if(!IsAutomationLaunch()&&settings.PaneExpanded!=Navigation.IsPaneOpen)
+        {settings.PaneExpanded=Navigation.IsPaneOpen;settings.Save();}
+    }
     private void NavigationChanged(NavigationView sender,NavigationViewSelectionChangedEventArgs args)
     {
         if(!initialized)return;
@@ -217,7 +217,9 @@ public sealed partial class MainWindow:Window
         var version=++homeVersion;
         var content=Stack(24);content.Children.Add(Text(T("主页","Home"),28,true));content.Children.Add(Text(T("打开压缩包，或将文件打包分享。","Open an archive, or pack files to share.")));
         var actions=new StackPanel{Orientation=Orientation.Horizontal,Spacing=10};actions.Children.Add(Button(T("打开压缩包","Open archive"),async(_,_)=>{var f=await PickArchiveAsync();if(f!=null)await OpenArchiveAsync(f);}));actions.Children.Add(Button(T("新建压缩","New archive"),async(_,_)=>await CreateDialogAsync(),true));actions.Children.Add(Button(T("批量解压","Batch extract"),async(_,_)=>await BatchExtractDialogAsync()));content.Children.Add(actions);
-        var drop=Stack(10);drop.Children.Add(Text(T("把文件或文件夹拖到窗口","Drop files or folders here"),22,true));drop.Children.Add(Text(T("压缩包可查看内容，普通文件可打包为 7z、ZIP 或 TAR。无需另装 7-Zip。","Open an archive to browse it, or pack files into 7z, ZIP or TAR. No separate 7-Zip needed.")));var pick=new StackPanel{Orientation=Orientation.Horizontal,Spacing=10};pick.Children.Add(Button(T("选择文件","Choose files"),async(_,_)=>{var paths=await PickFilesAsync();if(paths.Count>0)await CreateDialogAsync(paths);}));pick.Children.Add(Button(T("选择文件夹","Choose folder"),async(_,_)=>{var path=await PickFolderAsync();if(path!=null)await CreateDialogAsync([path]);}));drop.Children.Add(pick);content.Children.Add(Card(drop));
+        var drop=Stack(10);drop.Children.Add(Text(T("把文件或文件夹拖到窗口","Drop files or folders here"),22,true));var pick=new StackPanel{Orientation=Orientation.Horizontal,Spacing=10};pick.Children.Add(Button(T("选择文件","Choose files"),async(_,_)=>{var paths=await PickFilesAsync();if(paths.Count>0)await CreateDialogAsync(paths);}));pick.Children.Add(Button(T("选择文件夹","Choose folder"),async(_,_)=>{var path=await PickFolderAsync();if(path!=null)await CreateDialogAsync([path]);}));drop.Children.Add(pick);content.Children.Add(Card(drop));
+        if(settings.ShowRecent)
+        {
         var recent=Stack(8);recent.Children.Add(Text(T("最近使用","Recent"),18,true));
         var unavailable=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var cleanup=Button(T("清理失效记录","Remove unavailable"),(_,_)=>{settings.Recent.RemoveAll(unavailable.Contains);settings.Save();ShowHome();});cleanup.Visibility=Visibility.Collapsed;
@@ -241,15 +243,17 @@ public sealed partial class MainWindow:Window
             actionsRow.Children.Add(Button(T("清空最近记录","Clear recent"),async(_,_)=>{var d=Dialog(T("清空最近记录？","Clear recent items?"),Text(T("仅移除应用内记录，不删除文件。","This only clears the in-app list; files are not deleted.")),T("清空记录","Clear"));if(await ShowDialogAsync(d)==ContentDialogResult.Primary){settings.Recent.Clear();settings.Save();ShowHome();}}));
             recent.Children.Add(actionsRow);
         }
-        content.Children.Add(recent);ShowContent(new ScrollViewer{Content=content,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
+        content.Children.Add(recent);
         foreach(var item in availability)_=CheckRecentAsync(item,version,exists=>{if(!exists)unavailable.Add(item.Path);cleanup.Content=T($"清理失效记录（{unavailable.Count}）",$"Remove unavailable ({unavailable.Count})");cleanup.Visibility=unavailable.Count>0?Visibility.Visible:Visibility.Collapsed;});
+        }
+        ShowContent(new ScrollViewer{Content=content,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
     }
     private async Task CheckRecentAsync((string Path,TextBlock Location,Button Open,Image Icon) item,long version,Action<bool> available)
     {
         try
         {
             // Unavailable shares/removable media must not block the first frame.
-            var iconPath=FormatIconPath(System.IO.Path.GetExtension(item.Path).TrimStart('.').ToLowerInvariant());
+            var iconPath=FormatIconPath(ArchiveFormats.IconFormatForPath(item.Path));
             var result=await Task.Run(()=> (Exists:File.Exists(item.Path),Icon:File.Exists(iconPath)?iconPath:null));
             if(version!=homeVersion||page!="home")return;
             item.Open.IsEnabled=result.Exists;
@@ -275,21 +279,48 @@ public sealed partial class MainWindow:Window
         if(!e.DataView.Contains(StandardDataFormats.StorageItems))return;e.Handled=true;var deferral=e.GetDeferral();
         try{var items=await e.DataView.GetStorageItemsAsync();var paths=items.Select(i=>i.Path).ToList();if(paths.Count==0)return;if(page=="archive"&&archive!=null){await AddSourcesAsync(paths);return;}if(paths.Count>1&&paths.All(IsArchivePath)){await BatchExtractDialogAsync(paths);return;}if(paths.Count==1&&IsArchivePath(paths[0]))await OpenArchiveAsync(paths[0]);else if(paths.Count>0)await CreateDialogAsync(paths);}catch(Exception ex){Notify(ex.Message,InfoBarSeverity.Error);}finally{deferral.Complete();}
     }
-    private async Task<string?> AskPasswordAsync()
+    private string? FindSavedPassword(string path)
     {
-        var box=new PasswordBox{Header=T("压缩包密码","Archive password"),PasswordRevealMode=PasswordRevealMode.Peek};var d=Dialog(T("输入密码","Enter password"),box,T("打开","Open"));return await ShowDialogAsync(d)==ContentDialogResult.Primary?box.Password:null;
+        try{return PasswordStore.Find(path);}
+        catch(Exception ex){Notify(T("无法读取密码库：","Could not read the password manager: ")+ex.Message,InfoBarSeverity.Error);return null;}
+    }
+    private void RememberPassword(string path,string? value)
+    {
+        try{PasswordStore.Remember(path,value);}
+        catch(Exception ex){Notify(T("无法保存密码：","Could not save the password: ")+ex.Message,InfoBarSeverity.Error);}
+    }
+    private void ForgetPassword(string path)
+    {
+        try{PasswordStore.Forget(path);}
+        catch(Exception ex){Notify(T("无法更新密码库：","Could not update the password manager: ")+ex.Message,InfoBarSeverity.Error);}
+    }
+    private async Task<string?> AskPasswordAsync(string? archivePath=null,bool incorrectPassword=false,bool extraction=false)
+    {
+        var box=new PasswordBox{Header=T("压缩包密码","Archive password"),PasswordRevealMode=PasswordRevealMode.Peek};
+        if(!string.IsNullOrWhiteSpace(archivePath))box.Password=FindSavedPassword(archivePath)??"";
+        var content=new StackPanel{Spacing=10};if(!string.IsNullOrWhiteSpace(archivePath))content.Children.Add(Text(System.IO.Path.GetFileName(archivePath),13,true));
+        if(incorrectPassword)content.Children.Add(Text(extraction
+            ?T("密码错误，请重新输入。尚未创建解压文件夹。","Incorrect password. Try again. No extraction folder has been created.")
+            :T("密码错误，请重新输入。","Incorrect password. Try again."),13));
+        content.Children.Add(box);
+        if(SavedPasswordPicker.Create(box) is {} savedPasswords)content.Children.Add(savedPasswords);
+        content.Children.Add(Text(T("密码验证成功后会加密保存在此 Windows 用户下，可在设置 → 密码管理中查看或删除。","After validation, the password is encrypted for this Windows user. Manage it in Settings → Password manager."),12));
+        var d=Dialog(T("输入密码","Enter password"),content,T("继续","Continue"));var result=await ShowDialogAsync(d);var value=result==ContentDialogResult.Primary?box.Password:null;box.Password="";return value;
     }
     private async Task OpenArchiveAsync(string path,bool remember=true)
     {
+        path=ArchiveFormats.NormalizeVolumePath(path);
+        archiveMetadataCancellation?.Cancel();archiveMetadataCancellation=null;++archiveMetadataReadVersion;loadedArchiveMetadataMask=0;
         openCancellation?.Cancel();var version=++openVersion;var tokenSource=new CancellationTokenSource();openCancellation=tokenSource;var token=tokenSource.Token;
-        StatusText.Text=T("正在读取压缩包…","Reading archive…");Message.IsOpen=false;string? key=null;
+        StatusText.Text=T("正在读取压缩包…","Reading archive…");Message.IsOpen=false;string? key=FindSavedPassword(path);
         try
         {
-            IReadOnlyList<ArchiveEntry> list;
-            while(true){try{list=await engine.ListAsync(path,key,token);break;}catch(ArchivePasswordException){if(version!=openVersion)return;key=await AskPasswordAsync();if(key==null)return;}}
+            var metadataMask=ArchiveMetadataMask();IReadOnlyList<ArchiveEntry> list;
+            while(true){try{list=await engine.ListAsync(path,key,token,metadataMask);break;}catch(ArchivePasswordException){if(version!=openVersion)return;var incorrect=key!=null;if(key!=null){ForgetPassword(path);key=null;}key=await AskPasswordAsync(path,incorrect);if(key==null)return;}}
             if(version!=openVersion)return;
-            archive=System.IO.Path.GetFullPath(path);password=key;entries=list;folder="";query="";
-            if(remember){settings.Recent.RemoveAll(p=>string.Equals(p,archive,StringComparison.OrdinalIgnoreCase));settings.Recent.Insert(0,archive);settings.Recent=settings.Recent.Take(20).ToList();settings.Save();}
+            RememberPassword(path,key);
+            archive=System.IO.Path.GetFullPath(path);password=key;entries=list;loadedArchiveMetadataMask=metadataMask;folder="";query="";
+            if(remember&&settings.ShowRecent){settings.Recent.RemoveAll(p=>string.Equals(p,archive,StringComparison.OrdinalIgnoreCase));settings.Recent.Insert(0,archive);settings.Recent=settings.Recent.Take(20).ToList();settings.Save();}
             SelectPage("archive");Title=System.IO.Path.GetFileName(archive)+" · New7z";
         }
         catch(OperationCanceledException){}catch(Exception ex){if(version==openVersion)Notify(ex.Message,InfoBarSeverity.Error);}
@@ -303,11 +334,26 @@ public sealed partial class MainWindow:Window
         cachedEntries=entries;cachedFolder=folder;cachedFolderRows=rows.Values.ToArray();
         return ArchiveSorting.Sort(cachedFolderRows.Where(e=>e.Name.Contains(query,StringComparison.CurrentCultureIgnoreCase)),sortColumn,sortDescending);
     }
-    private void RefreshRows(){if(fileList==null)return;var selected=fileList.SelectedItems.OfType<ArchiveRow>().Select(r=>(r.Entry.Index,r.FullPath)).ToHashSet();var rows=CurrentRows().Select(e=>new ArchiveRow(e)).ToArray();visibleRowCount=rows.Length;updatingRows=true;try{fileList.ItemsSource=rows;foreach(var row in rows)if(selected.Contains((row.Entry.Index,row.FullPath)))fileList.SelectedItems.Add(row);}finally{updatingRows=false;}UpdateSelectionDetails();}
+    private void RefreshRows()
+    {
+        if(fileList==null)return;
+        var selected=preservedArchiveSelection??fileList.SelectedItems.OfType<ArchiveRow>().Select(r=>(r.Entry.Index,r.FullPath)).ToHashSet();preservedArchiveSelection=null;
+        var rows=CurrentRows().Select(entry=>new ArchiveRow(entry,settings.UseSystemArchiveEntryIcons)).ToArray();
+        foreach(var row in rows)row.PropertyChanged+=ArchiveRowPropertyChanged;
+        visibleRowCount=rows.Length;updatingRows=true;
+        try
+        {
+            fileList.ItemsSource=rows;
+            foreach(var row in rows)if(selected.Contains((row.Entry.Index,row.FullPath)))fileList.SelectedItems.Add(row);
+            SyncGridSelectionProperties();
+        }
+        finally{updatingRows=false;}
+        UpdateSelectionDetails();
+    }
     private void ShowArchive()
     {
         if(archive==null){var empty=Stack();empty.Children.Add(Text(T("打开一份压缩包","Open an archive"),28,true));empty.Children.Add(Text(T("支持 7z、ZIP、RAR 等格式读取。","Reads 7z, ZIP, RAR and more.")));empty.Children.Add(Button(T("打开压缩包","Open archive"),async(_,_)=>{var f=await PickArchiveAsync();if(f!=null)await OpenArchiveAsync(f);},true));ShowContent(empty);return;}
-        var grid=new Grid{RowSpacing=16};grid.RowDefinitions.Add(new(){Height=GridLength.Auto});grid.RowDefinitions.Add(new(){Height=GridLength.Auto});grid.RowDefinitions.Add(new(){Height=GridLength.Auto});grid.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});grid.RowDefinitions.Add(new(){Height=GridLength.Auto});
+        var grid=new Grid{RowSpacing=16};grid.RowDefinitions.Add(new(){Height=GridLength.Auto});grid.RowDefinitions.Add(new(){Height=GridLength.Auto});grid.RowDefinitions.Add(new(){Height=GridLength.Auto});grid.RowDefinitions.Add(new(){Height=GridLength.Auto});grid.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});grid.RowDefinitions.Add(new(){Height=GridLength.Auto});
         var heading=Stack(6);heading.Children.Add(Text(System.IO.Path.GetFileName(archive),26,true));var location=Text(archive,12);location.Opacity=0.65;heading.Children.Add(location);grid.Children.Add(heading);
         var actions=new Grid{ColumnSpacing=12,RowSpacing=8};
         actions.ColumnDefinitions.Add(new(){Width=GridLength.Auto});actions.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});actions.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
@@ -338,21 +384,38 @@ public sealed partial class MainWindow:Window
             secondaryActions.HorizontalAlignment=narrow?HorizontalAlignment.Left:HorizontalAlignment.Right;
         }
         actions.SizeChanged+=(_,_)=>ArrangeActions();grid.SizeChanged+=(_,_)=>ArrangeActions();
-        var pathbar=new Grid{ColumnSpacing=10};pathbar.ColumnDefinitions.Add(new(){Width=GridLength.Auto});pathbar.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});pathbar.ColumnDefinitions.Add(new(){Width=new GridLength(260)});
-        pathbar.Children.Add(Button(T("↑ 上一级","↑ Up"),(_,_)=>SetFolder(folder.Contains('/')?folder[..folder.LastIndexOf('/')]:"")));folderLabel=Text(T("根目录","Root")+(folder.Length>0?" / "+folder:""));folderLabel.VerticalAlignment=VerticalAlignment.Center;Grid.SetColumn(folderLabel,1);pathbar.Children.Add(folderLabel);
-        searchBox=new TextBox{PlaceholderText=T("搜索当前目录","Search this folder"),Text=query};Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(searchBox,T("搜索当前目录","Search this folder"));searchBox.TextCompositionStarted+=(_,_)=>{searchComposing=true;searchTimer?.Stop();};searchBox.TextCompositionEnded+=(_,_)=>{searchComposing=false;ScheduleSearch();};searchBox.TextChanged+=(_,_)=>ScheduleSearch();Grid.SetColumn(searchBox,2);pathbar.Children.Add(searchBox);Grid.SetRow(pathbar,2);grid.Children.Add(pathbar);
+        var pathbar=new Grid{ColumnSpacing=10};pathbar.ColumnDefinitions.Add(new(){Width=GridLength.Auto});pathbar.ColumnDefinitions.Add(new(){Width=GridLength.Auto});pathbar.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});pathbar.ColumnDefinitions.Add(new(){Width=new GridLength(260)});
+        pathbar.Children.Add(Button(T("↑ 上一级","↑ Up"),(_,_)=>SetFolder(folder.Contains('/')?folder[..folder.LastIndexOf('/')]:"")));
+        var viewToggles=new StackPanel{Orientation=Orientation.Horizontal,Spacing=2,VerticalAlignment=VerticalAlignment.Center};
+        listViewToggle=new ToggleButton{Content=new FontIcon{Glyph="\uE8FD",FontSize=16},Padding=new Thickness(0),Width=36,Height=34,CornerRadius=new CornerRadius(4)};
+        gridViewToggle=new ToggleButton{Content=new FontIcon{Glyph="\uF0E2",FontSize=16},Padding=new Thickness(0),Width=36,Height=34,CornerRadius=new CornerRadius(4)};
+        AutomationProperties.SetName(listViewToggle,T("列表视图","List view"));AutomationProperties.SetName(gridViewToggle,T("网格视图","Grid view"));
+        ToolTipService.SetToolTip(listViewToggle,T("列表视图","List view"));ToolTipService.SetToolTip(gridViewToggle,T("网格视图","Grid view"));
+        listViewToggle.Click+=(_,_)=>SetArchiveViewMode("list");gridViewToggle.Click+=(_,_)=>SetArchiveViewMode("grid");viewToggles.Children.Add(listViewToggle);viewToggles.Children.Add(gridViewToggle);Grid.SetColumn(viewToggles,1);pathbar.Children.Add(viewToggles);
+        folderLabel=Text(T("根目录","Root")+(folder.Length>0?" / "+folder:""));folderLabel.VerticalAlignment=VerticalAlignment.Center;Grid.SetColumn(folderLabel,2);pathbar.Children.Add(folderLabel);
+        searchBox=new TextBox{PlaceholderText=T("搜索当前目录","Search this folder"),Text=query};Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(searchBox,T("搜索当前目录","Search this folder"));searchBox.TextCompositionStarted+=(_,_)=>{searchComposing=true;searchTimer?.Stop();};searchBox.TextCompositionEnded+=(_,_)=>{searchComposing=false;ScheduleSearch();};searchBox.TextChanged+=(_,_)=>ScheduleSearch();Grid.SetColumn(searchBox,3);pathbar.Children.Add(searchBox);Grid.SetRow(pathbar,2);grid.Children.Add(pathbar);
+        var viewOptions=new Grid{ColumnSpacing=12};viewOptions.ColumnDefinitions.Add(new(){Width=GridLength.Auto});viewOptions.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});viewOptions.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        gridSelectAllCheck=new CheckBox{Content=T("全选","Select all"),VerticalAlignment=VerticalAlignment.Center,Visibility=Visibility.Collapsed};AutomationProperties.SetName(gridSelectAllCheck,T("全选当前目录","Select all items in this folder"));gridSelectAllCheck.Checked+=(_,_)=>SetAllRowsSelected(true);gridSelectAllCheck.Unchecked+=(_,_)=>SetAllRowsSelected(false);viewOptions.Children.Add(gridSelectAllCheck);
+        var sizeOptions=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8,VerticalAlignment=VerticalAlignment.Center};
+        gridSizeSlider=new Slider{Minimum=144,Maximum=320,StepFrequency=16,SmallChange=16,LargeChange=32,Width=180,Value=settings.ArchiveGridItemSize,VerticalAlignment=VerticalAlignment.Center};
+        AutomationProperties.SetName(gridSizeSlider,T("网格卡片大小","Grid tile size"));ToolTipService.SetToolTip(gridSizeSlider,T("拖动调整网格卡片大小","Drag to resize grid tiles"));
+        gridSizeSlider.ValueChanged+=(_,e)=>{var value=UserSettings.NormalizeArchiveGridItemSize((int)Math.Round(e.NewValue));settings.ArchiveGridItemSize=value;if(settings.ArchiveViewMode=="grid"){ApplyGridItemSize();ScheduleGridThumbnailRefresh();DispatcherQueue.TryEnqueue(()=>{fileList?.UpdateLayout();ApplyGridItemSize();});}settings.Save();};
+        sizeOptions.Children.Add(gridSizeSlider);Grid.SetColumn(sizeOptions,2);viewOptions.Children.Add(sizeOptions);Grid.SetRow(viewOptions,3);grid.Children.Add(viewOptions);
         var table=new Grid{MinWidth=640};table.RowDefinitions.Add(new(){Height=GridLength.Auto});table.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
         // Column-for-column copy of the row template, with a leading spacer for the
         // selection checkbox column that the ListView item container renders.
-        var header=new Grid{ColumnSpacing=12,Margin=new Thickness(16,10,16,10)};
+        var header=new Grid{ColumnSpacing=0,Margin=new Thickness(16,10,16,10)};
+        archiveListHeader=header;
         header.ColumnDefinitions.Add(new(){Width=new GridLength(21)});
         header.ColumnDefinitions.Add(new(){Width=new GridLength(26)});
-        nameColumn=new(){Width=new GridLength(1,GridUnitType.Star)};
-        header.ColumnDefinitions.Add(nameColumn);
-        sizeColumn=new(){Width=new GridLength(sizeColumnWidth)};
-        packedColumn=new(){Width=new GridLength(packedColumnWidth)};
-        modifiedColumn=new(){Width=new GridLength(modifiedColumnWidth)};
-        header.ColumnDefinitions.Add(sizeColumn);header.ColumnDefinitions.Add(packedColumn);header.ColumnDefinitions.Add(modifiedColumn);
+        var columns=VisibleArchiveColumns();
+        for(var i=0;i<columns.Length;i++)
+        {
+            var column=columns[i];
+            var width=column.Bit==0?new GridLength(1,GridUnitType.Star):new GridLength(!settings.ShowsColumn(column.Bit)?0:column.Bit switch{UserSettings.ColumnSize=>sizeColumnWidth,UserSettings.ColumnPacked=>packedColumnWidth,UserSettings.ColumnModified=>modifiedColumnWidth,_=>column.Width});
+            var definition=new ColumnDefinition{Width=width};header.ColumnDefinitions.Add(definition);
+            if(column.Bit==0)nameColumn=definition;else if(column.Bit==UserSettings.ColumnSize)sizeColumn=definition;else if(column.Bit==UserSettings.ColumnPacked)packedColumn=definition;else if(column.Bit==UserSettings.ColumnModified)modifiedColumn=definition;
+        }
         selectAllCheck=new CheckBox{MinWidth=0,Padding=new Thickness(0),Margin=new Thickness(-1.7,0,0,0),HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center,IsThreeState=false};
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(selectAllCheck,T("全选","Select all"));
         ToolTipService.SetToolTip(selectAllCheck,T("选中当前目录的所有条目（Ctrl+A）","Select every item in this folder (Ctrl+A)"));
@@ -365,15 +428,34 @@ public sealed partial class MainWindow:Window
             label.Click+=(_,_)=>{if(sortColumn==key)sortDescending=!sortDescending;else{sortColumn=key;sortDescending=false;}UpdateSortHeaders();RefreshRows();};sortHeaders[key]=label;
             Grid.SetColumn(label,column);header.Children.Add(label);
         }
-        AddHeader(T("名称","Name"),2,ArchiveSortColumn.Name);AddHeader(T("大小","Size"),3,ArchiveSortColumn.Size);AddHeader(T("压缩后","Packed"),4,ArchiveSortColumn.PackedSize);AddHeader(T("修改时间","Modified"),5,ArchiveSortColumn.Modified);UpdateSortHeaders();
-        AddColumnResize(header,2,nameColumn,width=>nameColumnWidth=width,120,800);
-        AddColumnResize(header,3,sizeColumn,width=>sizeColumnWidth=width,60,600);
-        AddColumnResize(header,4,packedColumn,width=>packedColumnWidth=width,60,600);
+        for(var i=0;i<columns.Length;i++)
+        {
+            var column=columns[i];
+            if(column.Sort is {} key)AddHeader(column.Label,i+2,key);
+            else
+            {
+                var label=new TextBlock{Text=column.Label,FontSize=12,Margin=new Thickness(i==0?0:8,4,0,4),VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
+                Grid.SetColumn(label,i+2);header.Children.Add(label);
+            }
+        }
+        UpdateSortHeaders();
+        AddColumnResize(header,2,nameColumn??throw new InvalidOperationException("The name column was not created."),width=>nameColumnWidth=width,120,800);
+        var sizeIndex=Array.FindIndex(columns,column=>column.Bit==UserSettings.ColumnSize)+2;var packedIndex=Array.FindIndex(columns,column=>column.Bit==UserSettings.ColumnPacked)+2;var modifiedIndex=Array.FindIndex(columns,column=>column.Bit==UserSettings.ColumnModified)+2;
+        if(settings.ShowsColumn(UserSettings.ColumnSize)&&sizeColumn is {} sizeDefinition)AddColumnResize(header,sizeIndex,sizeDefinition,width=>sizeColumnWidth=width,60,600);
+        if(settings.ShowsColumn(UserSettings.ColumnPacked)&&packedColumn is {} packedDefinition)AddColumnResize(header,packedIndex,packedDefinition,width=>packedColumnWidth=width,60,600);
+        if(settings.ShowsColumn(UserSettings.ColumnModified)&&modifiedColumn is {} modifiedDefinition)AddColumnResize(header,modifiedIndex,modifiedDefinition,width=>modifiedColumnWidth=width,80,600);
+        header.AddHandler(UIElement.PointerPressedEvent,new PointerEventHandler((_,e)=>{if(!e.GetCurrentPoint(header).Properties.IsRightButtonPressed)return;e.Handled=true;ShowColumnMenu(header);}),true);
+        ToolTipService.SetToolTip(header,T("右键选择要显示的列","Right-click to choose columns"));
         table.Children.Add(header);
         fileList=new ListView{SelectionMode=ListViewSelectionMode.Multiple,IsMultiSelectCheckBoxEnabled=true,HorizontalContentAlignment=HorizontalAlignment.Stretch,CanDragItems=true};
         fileList.ItemContainerTransitions=[];
-        fileList.ItemsPanel=(ItemsPanelTemplate)XamlReader.Load("<ItemsPanelTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><ItemsStackPanel/></ItemsPanelTemplate>");
-        fileList.ItemTemplate=CreateRowTemplate();
+        fileList.ContainerContentChanging+=(sender,e)=>
+        {
+            if(e.Item is not ArchiveRow row)return;
+            if(e.InRecycleQueue){row.Thumbnail=null;return;}
+            if(row.UseSystemIcons)_=LoadSystemIconAsync(row);
+            if(settings.ArchiveViewMode=="grid"&&row.Entry.IsImage)_=LoadGridThumbnailAsync(row);
+        };
         fileList.DoubleTapped+=(_,e)=>{
             var point=e.GetPosition(fileList);
             var elements=VisualTreeHelper.FindElementsInHostCoordinates(point,fileList).ToList();
@@ -414,12 +496,12 @@ public sealed partial class MainWindow:Window
             if(rowMenu.Items.Count==0)return;
             ShowRowMenuClearOfPointer(rowMenu,point);
         };
-        fileList.SelectionChanged+=(_,_)=>{QueueSelectionDetails();PopulateRowMenu(rowMenu);};Grid.SetRow(fileList,1);table.Children.Add(fileList);
+        fileList.SelectionChanged+=(_,_)=>{SyncGridSelectionProperties();QueueSelectionDetails();PopulateRowMenu(rowMenu);};Grid.SetRow(fileList,1);table.Children.Add(fileList);fileList.Loaded+=(_,_)=>ApplyGridItemSize();fileList.LayoutUpdated+=(_,_)=>ApplyGridItemSize();
         var workspace=new Grid{ColumnSpacing=16};workspace.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});workspace.ColumnDefinitions.Add(new(){Width=new GridLength(200)});
         archiveTableScroll=new ScrollViewer{Content=table,HorizontalScrollMode=ScrollMode.Enabled,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,VerticalScrollMode=ScrollMode.Disabled,VerticalScrollBarVisibility=ScrollBarVisibility.Disabled,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};workspace.Children.Add(archiveTableScroll);
-        archivePropertiesPanel=CreateArchivePropertiesPanel();Grid.SetColumn(archivePropertiesPanel,1);workspace.Children.Add(archivePropertiesPanel);Grid.SetRow(workspace,3);grid.Children.Add(workspace);
+        archivePropertiesPanel=CreateArchivePropertiesPanel();Grid.SetColumn(archivePropertiesPanel,1);workspace.Children.Add(archivePropertiesPanel);Grid.SetRow(workspace,4);grid.Children.Add(workspace);
         _=LoadArchiveCommentAsync(archivePropertiesPanel);
-        countLabel=Text("",12);Grid.SetRow(countLabel,4);grid.Children.Add(countLabel);ShowContent(grid);RefreshRows();
+        countLabel=Text("",12);Grid.SetRow(countLabel,5);grid.Children.Add(countLabel);ApplyArchiveViewMode();RefreshRows();ShowContent(grid);
     }
     private List<ArchiveEntry> SelectedEntries()
     {
@@ -497,7 +579,7 @@ public sealed partial class MainWindow:Window
         var dialog=Dialog(T("新建压缩包","New archive"),new ScrollViewer{Content=panel,MaxHeight=560,MinWidth=480},T("开始压缩","Create"));dialog.PrimaryButtonClick+=(_,e)=>{try{if(sources.Count==0||string.IsNullOrWhiteSpace(output.Text))throw new ArgumentException(T("请选择来源并填写输出路径。","Choose sources and an output path."));if(format.SelectedIndex>=3&&(sources.Count!=1||!File.Exists(sources[0])))throw new ArgumentException(T("Zstandard 和 LZ4 每次压缩一个文件；多个文件请先打包为 TAR。","Zstandard and LZ4 compress one file; pack multiple files into TAR first."));volumeSize=volumes.Value;ArchiveVolumes.Validate(output.Text,formats[format.SelectedIndex],volumeSize);}catch(Exception ex){error.Text=ex.Message;e.Cancel=true;}};
         if(await ShowDialogAsync(dialog)!=ContentDialogResult.Primary)return;
         var target=output.Text;var inputs=sources.ToArray();var kind=format.SelectedItem.ToString()!;var compression=level.SelectedIndex switch{1=>1,2=>9,_=>5};var key=secret.Password;var header=encrypt.IsChecked==true;var selectedMethod=(method.SelectedItem as CompressionChoice)?.Value;
-        QueueJob(T("压缩 ","Compress ")+System.IO.Path.GetFileName(target),ArchiveVolumes.FirstPath(target,volumeSize),(p,ct)=>engine.CreateAsync(target,inputs,kind,compression,key,header,selectedMethod,p,ct,volumeSize));
+        QueueJob(T("压缩 ","Compress ")+System.IO.Path.GetFileName(target),ArchiveVolumes.FirstPath(target,volumeSize),async(p,ct)=>{await engine.CreateAsync(target,inputs,kind,compression,key,header,selectedMethod,p,ct,volumeSize);RememberPassword(ArchiveVolumes.FirstPath(target,volumeSize),key);});
     }
     private async Task ExtractDialogAsync(IReadOnlyList<ArchiveEntry> selected)
     {
@@ -516,10 +598,23 @@ public sealed partial class MainWindow:Window
             var confirm=Dialog(T("替换同名文件？","Replace existing files?"),Text(T($"目标目录中的同名文件将被替换：\n{destination.Text}",$"Files with the same name in the destination will be replaced:\n{destination.Text}")),T("替换并解压","Replace and extract"));confirm.DefaultButton=ContentDialogButton.Close;
             if(await ShowDialogAsync(confirm)!=ContentDialogResult.Primary)return;
         }
-        if(chosen.Any(e=>e.Encrypted)&&string.IsNullOrEmpty(key)){key=await AskPasswordAsync();if(key==null)return;password=key;}
+        if(chosen.Any(e=>e.Encrypted)&&string.IsNullOrEmpty(key)){key=await AskPasswordAsync(currentArchive);if(key==null)return;password=key;}
         var target=destination.Text;var policy=(ConflictPolicy)conflict.SelectedIndex;
         var name=T("解压 ","Extract ")+System.IO.Path.GetFileName(currentArchive)+T($" · {chosen.Length} 项",$" · {chosen.Length} items");
-        QueueJob(name,target,(progress,cancellation)=>engine.ExtractAsync(currentArchive,chosen,target,policy,key,progress,cancellation));
+        QueueJob(name,target,async(progress,cancellation)=>
+        {
+            var currentKey=key;
+            while(true)
+            {
+                try{await engine.ExtractAsync(currentArchive,chosen,target,policy,currentKey,progress,cancellation);password=currentKey;RememberPassword(currentArchive,currentKey);return;}
+                catch(ArchivePasswordException)
+                {
+                    var incorrect=currentKey!=null;if(incorrect)ForgetPassword(currentArchive);
+                    currentKey=await AskPasswordAsync(currentArchive,incorrect,true);
+                    if(currentKey==null)throw new OperationCanceledException(cancellation);
+                }
+            }
+        },extractionFeedbackArchive:currentArchive);
     }
     private async Task AddToArchiveAsync()
     {
@@ -676,7 +771,7 @@ public sealed partial class MainWindow:Window
     // Returns null only when the user cancelled; an empty string means no password is needed.
     private async Task<string?> EnsurePasswordAsync()
     {
-        if(entries.Any(e=>e.Encrypted)&&string.IsNullOrEmpty(password)){var key=await AskPasswordAsync();if(key==null)return null;password=key;}
+        if(entries.Any(e=>e.Encrypted)&&string.IsNullOrEmpty(password)){var key=await AskPasswordAsync(archive);if(key==null)return null;password=key;}
         return password??"";
     }
     private async Task ReloadArchiveAsync()
@@ -685,9 +780,9 @@ public sealed partial class MainWindow:Window
         var current=archive;var version=openVersion;var key=password;
         try
         {
-            var refreshed=await engine.ListAsync(current,key);
+            var metadataMask=ArchiveMetadataMask();var refreshed=await engine.ListAsync(current,key,default,metadataMask);
             if(current!=archive||version!=openVersion)return;
-            entries=refreshed;
+            entries=refreshed;loadedArchiveMetadataMask=metadataMask;
             if(folder.Length>0&&!entries.Any(e=>e.NormalizedPath.StartsWith(folder+"/",StringComparison.Ordinal)))folder="";
             if(page=="archive")ShowArchive();
         }
@@ -731,7 +826,8 @@ public sealed partial class MainWindow:Window
         catch(Exception ex)
         {
             e.Cancel=true;
-            Notify(ex.Message,InfoBarSeverity.Error);
+            if(archive is { } sourceArchive)Notify(ex.Message,InfoBarSeverity.Error,T("反馈解压问题","Report extraction issue"),()=>_ = ReportExtractionFailureAsync(sourceArchive,ex.Message,ex.HResult));
+            else Notify(ex.Message,InfoBarSeverity.Error);
             FinishArchiveDrag();
         }
     }
@@ -748,7 +844,12 @@ public sealed partial class MainWindow:Window
         }
         catch(ArchivePasswordException){if(dragJob!=null){dragJob.Active=false;dragJob.Status=T("失败：密码不正确","Failed: incorrect password");}password=null;Notify(T("密码不正确，请重新拖动并输入正确密码。","The password was incorrect. Drag again and enter the correct password."),InfoBarSeverity.Warning);}
         catch(OperationCanceledException){if(dragJob!=null){dragJob.Active=false;dragJob.Status=T("已取消","Cancelled");}Notify(T("拖动解压已取消。","Drag extraction was cancelled."),InfoBarSeverity.Informational);}
-        catch(Exception ex){if(dragJob!=null){dragJob.Active=false;dragJob.Status=T("失败：","Failed: ")+ex.Message;}Notify(ex.Message,InfoBarSeverity.Error);}
+        catch(Exception ex)
+        {
+            if(dragJob!=null){dragJob.Active=false;dragJob.Status=T("失败：","Failed: ")+ex.Message;}
+            if(archive is { } sourceArchive)Notify(ex.Message,InfoBarSeverity.Error,T("反馈解压问题","Report extraction issue"),()=>_ = ReportExtractionFailureAsync(sourceArchive,ex.Message,ex.HResult));
+            else Notify(ex.Message,InfoBarSeverity.Error);
+        }
         finally{FinishArchiveDrag();}
     }
     private void FinishArchiveDrag()
@@ -763,13 +864,13 @@ public sealed partial class MainWindow:Window
         if(dragTemp!=null){if(!transferred){try{if(Directory.Exists(dragTemp))Directory.Delete(dragTemp,true);}catch{}}dragTemp=null;}
         StatusText.Text=T("就绪","Ready");
     }
-    private bool QueueJob(string name,string destination,Func<IProgress<EngineProgress>,CancellationToken,Task> operation,bool openTasks=true,Func<Task>? completed=null,Action<ArchiveJob>? ended=null)
+    private bool QueueJob(string name,string destination,Func<IProgress<EngineProgress>,CancellationToken,Task> operation,bool openTasks=true,Func<Task>? completed=null,Action<ArchiveJob>? ended=null,string? extractionFeedbackArchive=null)
     {
         if(installingUpdate){Notify(T("正在准备安装更新，请稍后重试。","An update is being prepared. Try again afterwards."),InfoBarSeverity.Warning);return false;}
         IDisposable activity;
         try{activity=ArchiveActivity.BeginTask();}catch(Exception ex){Notify(ex.Message,InfoBarSeverity.Warning);return false;}
         var job=new ArchiveJob(name,destination);job.Status=T("等待中","Waiting");
-        job.Retry=()=>{if(!job.Active&&QueueJob(name,destination,operation,openTasks,completed,ended)){jobs.Remove(job);if(page=="tasks")ShowTasks();}};
+        job.Retry=()=>{if(!job.Active&&QueueJob(name,destination,operation,openTasks,completed,ended,extractionFeedbackArchive)){jobs.Remove(job);if(page=="tasks")ShowTasks();}};
         jobs.Insert(0,job);if(openTasks)SelectPage("tasks");
         _=Run();return true;
         async Task Run()
@@ -790,7 +891,12 @@ public sealed partial class MainWindow:Window
                 CompleteJob(job);Notify(T(name+" 已完成。",name+" completed."),InfoBarSeverity.Success);
             }
             catch(OperationCanceledException){job.Cancelled=true;job.Status=T("已取消","Cancelled");job.Active=false;}
-            catch(Exception ex){job.Status=T("失败：","Failed: ")+ex.Message;job.Active=false;Notify(ex.Message,InfoBarSeverity.Error);}
+            catch(Exception ex)
+            {
+                job.Status=T("失败：","Failed: ")+ex.Message;job.Active=false;
+                if(extractionFeedbackArchive!=null)Notify(ex.Message,InfoBarSeverity.Error,T("反馈解压问题","Report extraction issue"),()=>_ = ReportExtractionFailureAsync(extractionFeedbackArchive,ex.Message,ex.HResult));
+                else Notify(ex.Message,InfoBarSeverity.Error);
+            }
             finally
             {
                 activity.Dispose();if(acquired)queue.Release();
@@ -807,10 +913,34 @@ public sealed partial class MainWindow:Window
     private void UpdateTasksEmptyState()
     {
         if(tasksEmptyCard!=null)tasksEmptyCard.Visibility=jobs.Count==0&&sharedTaskViews.Count==0?Visibility.Visible:Visibility.Collapsed;
+        UpdateTaskClearState();
+    }
+    private bool HasEndedTasks()=>sharedHasEnded||jobs.Any(job=>!job.Active);
+    private void UpdateTaskClearState()
+    {
+        if(clearTaskHistoryButton!=null)clearTaskHistoryButton.IsEnabled=HasEndedTasks();
+    }
+    private async Task ClearEndedTasksAsync()
+    {
+        if(!HasEndedTasks())return;
+        var dialog=Dialog(T("清空已完成任务？","Clear completed tasks?"),Text(T("失败和取消的任务将被移除；正在运行或等待的任务不受影响，已生成的文件不会被删除。","Failed and cancelled tasks will be removed. Running or queued tasks are not affected, and generated files are not deleted.")),T("清空","Clear"));
+        dialog.DefaultButton=ContentDialogButton.Close;
+        if(await ShowDialogAsync(dialog)!=ContentDialogResult.Primary)return;
+        foreach(var job in jobs.Where(job=>!job.Active).ToArray())jobs.Remove(job);
+        lastBatchResults=null;
+        SharedTaskStore.ClearEnded();await SharedTaskStore.FlushAsync();
+        ShowTasks();
     }
     private void ShowTasks()
     {
-        var content=Stack(18);content.Children.Add(Text(T("任务中心","Tasks"),28,true));content.Children.Add(Text(T("任务在后台排队运行，切换页面不会中断。","Tasks run in the background; switching pages does not interrupt them.")));
+        var content=Stack(18);var header=new Grid{ColumnSpacing=12};
+        header.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});header.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        header.Children.Add(Text(T("任务中心","Tasks"),28,true));
+        var clearHistory=Button(T("清空已完成任务","Clear completed tasks"),async(_,_)=>await ClearEndedTasksAsync());
+        clearHistory.VerticalAlignment=VerticalAlignment.Center;
+        ToolTipService.SetToolTip(clearHistory,T("移除失败和取消的任务，保留正在运行或等待的任务","Remove failed and cancelled tasks; running and queued tasks are kept"));
+        Grid.SetColumn(clearHistory,1);header.Children.Add(clearHistory);
+        content.Children.Add(header);content.Children.Add(Text(T("任务在后台排队运行，切换页面不会中断。","Tasks run in the background; switching pages does not interrupt them.")));
         batchSummaryText=null;
         if(lastBatchResults!=null){batchSummaryText=Text("",12);content.Children.Add(Card(new ScrollViewer{Content=batchSummaryText,MaxHeight=180}));RefreshBatchSummary();}
         var emptyCard=Card(Text(T("当前没有任务。新建压缩或解压后，可在这里查看进度；成功完成的任务会自动移除。","No current tasks. Create or extract an archive to see progress here; successful tasks are removed automatically.")));
@@ -837,12 +967,13 @@ public sealed partial class MainWindow:Window
                 }
                 status.Text=job.Status;percent.Text=job.PercentText;bar.Value=job.Percent;cancel.IsEnabled=job.CanCancel;
                 current.Text=job.CurrentItem;transfer.Text=job.TransferText;bar.IsIndeterminate=job.Active&&job.Indeterminate;retry.IsEnabled=!job.Active&&job.Retry!=null;
+                UpdateTaskClearState();
             }
             Action<ArchiveJob> handler=_=>DispatcherQueue.TryEnqueue(Refresh);views.Add((job,handler));
         }
         var sharedHost=Stack(12);content.Children.Add(sharedHost);
         ShowContent(new ScrollViewer{Content=content});
-        sharedTaskHost=sharedHost;tasksEmptyCard=emptyCard;
+        sharedTaskHost=sharedHost;tasksEmptyCard=emptyCard;clearTaskHistoryButton=clearHistory;UpdateTaskClearState();
         foreach(var view in views){view.Job.Updated+=view.Handler;taskSubscriptions.Add(view);}
         RefreshSharedTaskCards();taskRefreshTimer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};taskRefreshTimer.Tick+=(_,_)=>RefreshSharedTaskCards();taskRefreshTimer.Start();
     }
@@ -855,6 +986,7 @@ public sealed partial class MainWindow:Window
         IReadOnlyList<SharedTask> tasks;
         try{tasks=await Task.Run(SharedTaskStore.ReadAll);}finally{refreshingSharedTasks=false;}
         if(!ReferenceEquals(host,sharedTaskHost))return;
+        sharedHasEnded=tasks.Any(task=>SharedTaskStore.IsEndedStatus(task.Status));
         var ids=tasks.Select(t=>t.Id).ToHashSet();
         foreach(var id in sharedTaskViews.Keys.Where(id=>!ids.Contains(id)).ToArray()){host.Children.Remove(sharedTaskViews[id].Card);sharedTaskViews.Remove(id);}
         foreach(var shared in tasks)
@@ -918,6 +1050,20 @@ public sealed partial class MainWindow:Window
     }
     private void AddIconSettings(StackPanel panel)
     {
+        var entryIcons=Stack(12);
+        entryIcons.Children.Add(Text(T("压缩包内文件图标","Archive item icons"),18,true));
+        entryIcons.Children.Add(Text(T("默认显示 Windows 当前关联的系统图标；也可切换为 New7z 自带的自定义文件类型图标。网格中的图片仍显示缩略图。","Use the icons associated with file types in Windows by default, or switch to New7z's custom file type icons. Images in grid view still show thumbnails."),12));
+        var iconSource=new ComboBox{Header=T("图标来源","Icon source"),ItemsSource=new[]{T("Windows 系统图标","Windows system icons"),T("New7z 自定义图标","New7z custom icons")},SelectedIndex=settings.UseSystemArchiveEntryIcons?0:1,MinWidth=260};
+        iconSource.SelectionChanged+=(_,_)=>
+        {
+            var next=iconSource.SelectedIndex==0;var previous=settings.UseSystemArchiveEntryIcons;if(next==previous)return;
+            iconSource.IsEnabled=false;
+            try{settings.UseSystemArchiveEntryIcons=next;settings.Save();}
+            catch(Exception ex){settings.UseSystemArchiveEntryIcons=previous;iconSource.SelectedIndex=previous?0:1;Notify(ex.Message,InfoBarSeverity.Error);}
+            finally{iconSource.IsEnabled=true;}
+        };
+        entryIcons.Children.Add(iconSource);panel.Children.Add(Card(entryIcons));
+
         var icon=Stack(12);
         icon.Children.Add(Text(T("应用内图标","App icon"),18,true));
         icon.Children.Add(Text(T("替换应用内品牌图标。不会修改 EXE、任务栏或系统文件关联。","Replace the brand icon inside the app. EXE, taskbar and file associations are not changed."),12));
@@ -1018,8 +1164,9 @@ public sealed partial class MainWindow:Window
         panel.Children.Add(Text(T("选择要调整的设置类别。","Choose a category to adjust.")));
         var rows=Stack(8);
         foreach(var (category,glyph,title,description) in new[]{
-            ("general","",T("常规","General"),T("界面语言、应用主题和应用更新","Language, theme and app updates")),
+            ("general","",T("常规","General"),T("界面语言、应用主题、最近使用和应用更新","Language, theme, Recent and app updates")),
             ("compression","",T("压缩","Compression"),T("默认压缩格式和压缩方法","Default archive format and compression method")),
+            ("passwords","",T("密码管理","Password manager"),T("查看和删除已记住的压缩包密码","View and remove remembered archive passwords")),
             ("explorer","",T("右键菜单","Context menu"),T("资源管理器菜单命令和任务弹出窗口","Explorer menu commands and the task popup")),
             ("appearance","",T("外观与图标","Appearance and icons"),T("应用内品牌图标和压缩格式图标","In-app brand and archive format icons")),
             ("associations","",T("文件关联","File associations"),T("默认应用、打开方式和双击行为","Default apps, Open with and double-click")),
@@ -1056,6 +1203,7 @@ public sealed partial class MainWindow:Window
         {
             case "general":AddGeneralSettings(panel);AddUpdateSettings(panel);break;
             case "compression":AddCompressionSettings(panel);break;
+            case "passwords":AddPasswordSettings(panel);break;
             case "explorer":AddExplorerSettings(panel);break;
             case "appearance":AddIconSettings(panel);break;
             case "associations":if(AppEnvironment.IsPackaged)AddPackagedAssociationSettings(panel);else AddAssociationSettings(panel);break;
@@ -1066,6 +1214,7 @@ public sealed partial class MainWindow:Window
     {
         "general"=>T("常规","General"),
         "compression"=>T("压缩","Compression"),
+        "passwords"=>T("密码管理","Password manager"),
         "explorer"=>T("右键菜单","Context menu"),
         "appearance"=>T("外观与图标","Appearance and icons"),
         "associations"=>T("文件关联","File associations"),
@@ -1077,6 +1226,7 @@ public sealed partial class MainWindow:Window
         language.SelectionChanged+=(_,_)=>{settings.Language=LanguageCodes[language.SelectedIndex];settings.Save();ApplyLanguage();SaveExplorerLanguage();RenderPage();};
         panel.Children.Add(Card(language));
         var theme=new ComboBox{Header=T("应用主题","Theme"),ItemsSource=new[]{T("跟随系统","System"),T("浅色","Light"),T("深色","Dark")},SelectedIndex=Math.Max(0,Array.IndexOf(ThemeCodes,NormalizeTheme(settings.Theme))),MinWidth=240};theme.SelectionChanged+=(_,_)=>{settings.Theme=ThemeCodes[theme.SelectedIndex];settings.Save();ApplyTheme();};panel.Children.Add(Card(theme));
+        AddRecentSettings(panel);
     }
     private void AddAboutSettings(StackPanel panel)
     {
@@ -1085,7 +1235,27 @@ public sealed partial class MainWindow:Window
     private bool closingApproved;
     private async void OnClosing(AppWindow sender,AppWindowClosingEventArgs args)
     {
-        if(closingApproved||!jobs.Any(j=>j.CanCancel))return;args.Cancel=true;
-        try{var d=Dialog(T("任务尚未完成","Tasks are still running"),Text(T("取消任务后退出？已完成输出会保留。","Cancel the tasks and exit? Completed output is kept.")),T("取消任务并退出","Cancel tasks and exit"));d.DefaultButton=ContentDialogButton.Close;if(await ShowDialogAsync(d)!=ContentDialogResult.Primary)return;foreach(var job in jobs.Where(j=>j.CanCancel))job.Cancellation.Cancel();while(jobs.Any(j=>j.CanCancel))await Task.Delay(100);closingApproved=true;Close();}catch{args.Cancel=true;}
+        if(closingApproved||!jobs.Any(j=>j.CanCancel)){RememberWindow();return;}args.Cancel=true;
+        try{var d=Dialog(T("任务尚未完成","Tasks are still running"),Text(T("取消任务后退出？已完成输出会保留。","Cancel the tasks and exit? Completed output is kept.")),T("取消任务并退出","Cancel tasks and exit"));d.DefaultButton=ContentDialogButton.Close;if(await ShowDialogAsync(d)!=ContentDialogResult.Primary)return;foreach(var job in jobs.Where(j=>j.CanCancel))job.Cancellation.Cancel();while(jobs.Any(j=>j.CanCancel))await Task.Delay(100);closingApproved=true;RememberWindow();Close();}catch{args.Cancel=true;}
+    }
+    // Automation and verification launches must not read or write remembered window state.
+    private static bool IsAutomationLaunch()=>Environment.GetCommandLineArgs().Skip(1).Any(arg=>arg.StartsWith("--verify")||arg.StartsWith("--measure")||arg.StartsWith("--show-row-menu"));
+    private DispatcherTimer? windowSaveTimer;
+    private void ScheduleRememberWindow()
+    {
+        if(AppWindow.Presenter is OverlappedPresenter presenter&&presenter.State==OverlappedPresenterState.Maximized){windowSaveTimer?.Stop();RememberWindow();return;}
+        windowSaveTimer??=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(400)};
+        windowSaveTimer.Stop();windowSaveTimer.Tick-=FlushRememberWindow;windowSaveTimer.Tick+=FlushRememberWindow;windowSaveTimer.Start();
+    }
+    private void FlushRememberWindow(object? sender,object e){windowSaveTimer?.Stop();RememberWindow();}
+    private void RememberWindow()
+    {
+        if(IsAutomationLaunch())return;
+        if(AppWindow.Presenter is OverlappedPresenter presenter&&presenter.State==OverlappedPresenterState.Maximized){settings.WindowMaximized=true;settings.Save();return;}
+        settings.WindowMaximized=false;
+        var scale=Root.XamlRoot?.RasterizationScale??1;if(scale<=0)scale=1;
+        var width=(int)Math.Round(AppWindow.Size.Width/scale);var height=(int)Math.Round(AppWindow.Size.Height/scale);
+        if(UserSettings.FitWindow(width,height,width,height) is not {} size)return;
+        settings.WindowWidth=size.Width;settings.WindowHeight=size.Height;settings.Save();
     }
 }

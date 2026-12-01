@@ -16,6 +16,7 @@ public partial class App:Application
             {
                 var request=await ShellRequest.ReadAsync(command[1]);
                 if(request.Action=="open"){Window=new MainWindow(request.Paths[0],settings);Window.Activate();}
+                else if(request.Action.StartsWith("hash-")){taskWindow=new HashWindow(request.Paths,request.Action);taskWindow.Activate();}
                 else {taskWindow=new ShellTaskWindow(request);taskWindow.Activate();}
             }
             catch(Exception ex){taskWindow=new ShellTaskWindow(null,ex.Message);taskWindow.Activate();}

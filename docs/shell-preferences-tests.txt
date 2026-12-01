@@ -12,5 +12,6 @@ PASS no relevant archive command hides root
 PASS archive command filtering
 PASS no relevant file command hides root
 PASS empty command set hides root
+PASS hash commands are removed from the menu
 PASS legacy 255 expands to include TAR
 PASS explicit 255 without TAR stays filtered

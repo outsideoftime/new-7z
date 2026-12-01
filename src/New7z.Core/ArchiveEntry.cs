@@ -35,6 +35,19 @@ public sealed record ArchiveEntry
     public bool Encrypted { get; init; }
     public bool IsLink { get; init; }
     public long FileTime { get; init; }
+    public long CreatedFileTime { get; init; }
+    public long AccessedFileTime { get; init; }
+    public string? Attributes { get; init; }
+    public string? ItemComment { get; init; }
+    public string? Crc { get; init; }
+    public string? Method { get; init; }
+    public string? Characteristics { get; init; }
+    public string? HostOS { get; init; }
+    public string? Version { get; init; }
+    public string? VolumeIndex { get; init; }
+    public string? Offset { get; init; }
+    public string? FolderCount { get; init; }
+    public string? FileCount { get; init; }
     [JsonIgnore] public string NormalizedPath => Path.Replace('\\', '/').TrimEnd('/');
     [JsonIgnore] public string Name => NormalizedPath.Split('/').Last();
     [JsonIgnore] public string Directory => NormalizedPath.Contains('/') ? NormalizedPath[..NormalizedPath.LastIndexOf('/')] : "";

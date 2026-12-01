@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -14,11 +15,38 @@ namespace New7z.App;
 
 public sealed partial class MainWindow
 {
+    private sealed record ArchiveColumn(int Bit,string Label,string Binding,double Width,ArchiveSortColumn? Sort=null);
+    private ArchiveColumn[] VisibleArchiveColumns()=>ArchiveColumns().Where(column=>column.Bit==0||settings.ShowsColumn(column.Bit)).ToArray();
+    private ArchiveColumn[] ArchiveColumns()=>[
+        new(0,T("名称","Name"),"Name",0,ArchiveSortColumn.Name),
+        new(UserSettings.ColumnSize,T("大小","Size"),"SizeText",100,ArchiveSortColumn.Size),
+        new(UserSettings.ColumnPacked,T("压缩后","Packed"),"PackedSizeText",100,ArchiveSortColumn.PackedSize),
+        new(UserSettings.ColumnModified,T("修改时间","Modified"),"ModifiedText",145,ArchiveSortColumn.Modified),
+        new(UserSettings.ColumnCreated,T("创建时间","Created"),"CreatedText",145),
+        new(UserSettings.ColumnAccessed,T("访问时间","Accessed"),"AccessedText",145),
+        new(UserSettings.ColumnAttributes,T("属性","Attributes"),"AttributesText",90),
+        new(UserSettings.ColumnEncrypted,T("加密","Encrypted"),"EncryptedText",80),
+        new(UserSettings.ColumnComment,T("注释","Comment"),"CommentText",180),
+        new(UserSettings.ColumnCrc,"CRC","CrcText",100),
+        new(UserSettings.ColumnMethod,T("算法","Method"),"MethodText",110),
+        new(UserSettings.ColumnCharacteristics,T("特征","Characteristics"),"CharacteristicsText",140),
+        new(UserSettings.ColumnHostOS,T("主操作系统","Host OS"),"HostOSText",120),
+        new(UserSettings.ColumnVersion,T("版本","Version"),"VersionText",80),
+        new(UserSettings.ColumnVolumeIndex,T("卷索引","Volume index"),"VolumeIndexText",100),
+        new(UserSettings.ColumnOffset,T("偏移","Offset"),"OffsetText",120),
+        new(UserSettings.ColumnFolders,T("文件夹","Folders"),"FolderCountText",90),
+        new(UserSettings.ColumnFiles,T("文件","Files"),"FileCountText",90)
+    ];
     private ArchiveSortColumn sortColumn=ArchiveSortColumn.Name;
     private bool sortDescending,searchComposing;
     private int visibleRowCount;
     private bool updatingRows;
+    private bool syncingGridSelection;
     private bool selectionUpdateQueued;
+    private HashSet<(uint Index,string Path)>? preservedArchiveSelection;
+    private uint loadedArchiveMetadataMask;
+    private CancellationTokenSource? archiveMetadataCancellation;
+    private long archiveMetadataReadVersion;
     private string? cachedFolder;
     private IReadOnlyList<ArchiveEntry>? cachedEntries;
     private IReadOnlyList<ArchiveEntry> cachedFolderRows=[];
@@ -46,6 +74,15 @@ public sealed partial class MainWindow
     private ScrollViewer? archiveTableScroll;
     private CheckBox? selectAllCheck;
     private bool updatingSelectAll;
+    private ToggleButton? listViewToggle,gridViewToggle;
+    private Slider? gridSizeSlider;
+    private CheckBox? gridSelectAllCheck;
+    private Grid? archiveListHeader;
+    private readonly Dictionary<string,ImageSource> gridThumbnailCache=new(StringComparer.Ordinal);
+    private readonly Queue<string> gridThumbnailCacheOrder=[];
+    private readonly SemaphoreSlim gridThumbnailSlots=new(4,4);
+    private DispatcherTimer? gridThumbnailRefreshTimer;
+    private int gridThumbnailGeneration;
     private DispatcherTimer? searchTimer;
     private void SetFolder(string value)
     {
@@ -84,13 +121,99 @@ public sealed partial class MainWindow
         if(selected)fileList.SelectAll();else fileList.SelectedItems.Clear();
         UpdateSelectionDetails();
     }
+    private void SyncGridSelectionProperties()
+    {
+        if(fileList==null)return;
+        syncingGridSelection=true;
+        try{foreach(var row in fileList.Items.OfType<ArchiveRow>())row.IsSelected=fileList.SelectedItems.Contains(row);}
+        finally{syncingGridSelection=false;}
+    }
+    private void ArchiveRowPropertyChanged(object? sender,PropertyChangedEventArgs args)
+    {
+        if(args.PropertyName!=nameof(ArchiveRow.IsSelected)||syncingGridSelection||sender is not ArchiveRow row||fileList==null)return;
+        var selected=fileList.SelectedItems.Contains(row);
+        if(row.IsSelected&&!selected)fileList.SelectedItems.Add(row);
+        else if(!row.IsSelected&&selected)fileList.SelectedItems.Remove(row);
+    }
+    private async Task LoadGridThumbnailAsync(ArchiveRow row)
+    {
+        var currentArchive=archive;
+        if(currentArchive==null||settings.ArchiveViewMode!="grid"||!row.Entry.IsImage)return;
+        var thumbnailWidth=GridThumbnailDecodeWidth();
+        var generation=gridThumbnailGeneration;
+        var key=currentArchive+"|"+row.Entry.Index+"|"+row.Entry.NormalizedPath+"|"+row.Entry.Size+"|"+row.Entry.FileTime+"|"+row.Entry.Crc+"|"+thumbnailWidth;
+        if(gridThumbnailCache.TryGetValue(key,out var cached)){row.Thumbnail=cached;return;}
+        if(row.ThumbnailLoadStarted)return;
+        row.ThumbnailLoadStarted=true;
+        var currentPassword=password;
+        var entered=false;
+        try
+        {
+            await gridThumbnailSlots.WaitAsync();entered=true;
+            var bytes=await engine.ReadAsync(currentArchive,row.Entry,currentPassword,16UL*1024*1024);
+            using var stream=new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            using(var writer=new Windows.Storage.Streams.DataWriter(stream.GetOutputStreamAt(0))){writer.WriteBytes(bytes);await writer.StoreAsync();}
+            stream.Seek(0);var decoder=await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
+            if((ulong)decoder.PixelWidth*decoder.PixelHeight>40_000_000)return;
+            stream.Seek(0);var thumbnail=new Microsoft.UI.Xaml.Media.Imaging.BitmapImage{DecodePixelWidth=thumbnailWidth};await thumbnail.SetSourceAsync(stream);
+            if(!string.Equals(currentArchive,archive,StringComparison.OrdinalIgnoreCase)||settings.ArchiveViewMode!="grid"||generation!=gridThumbnailGeneration||fileList?.Items.Contains(row)!=true)return;
+            row.Thumbnail=thumbnail;
+            if(!gridThumbnailCache.ContainsKey(key))
+            {
+                gridThumbnailCache[key]=thumbnail;gridThumbnailCacheOrder.Enqueue(key);
+                while(gridThumbnailCacheOrder.Count>96)gridThumbnailCache.Remove(gridThumbnailCacheOrder.Dequeue());
+            }
+        }
+        catch(OperationCanceledException){}
+        catch(Exception){/* Keep the normal file-type icon when a thumbnail cannot be decoded. */}
+        finally{row.ThumbnailLoadStarted=false;if(entered)gridThumbnailSlots.Release();}
+    }
+    // Decode at the tile's physical size so photos stay sharp at every slider value.
+    private int GridThumbnailDecodeWidth()
+    {
+        var scale=Root.XamlRoot?.RasterizationScale??1d;
+        return Math.Clamp((int)Math.Round(UserSettings.NormalizeArchiveGridItemSize(settings.ArchiveGridItemSize)*scale),128,1024);
+    }
+    private void ScheduleGridThumbnailRefresh()
+    {
+        if(settings.ArchiveViewMode!="grid")return;
+        gridThumbnailRefreshTimer??=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(250)};
+        gridThumbnailRefreshTimer.Tick-=GridThumbnailRefreshTick;gridThumbnailRefreshTimer.Tick+=GridThumbnailRefreshTick;gridThumbnailRefreshTimer.Start();
+    }
+    private void GridThumbnailRefreshTick(object? sender,object e)
+    {
+        gridThumbnailRefreshTimer?.Stop();
+        if(fileList==null||settings.ArchiveViewMode!="grid")return;
+        gridThumbnailGeneration++;
+        gridThumbnailCache.Clear();gridThumbnailCacheOrder.Clear();
+        foreach(var row in fileList.Items.OfType<ArchiveRow>())
+        {
+            if(row.Thumbnail==null)continue;
+            row.Thumbnail=null;row.ThumbnailLoadStarted=false;
+            _=LoadGridThumbnailAsync(row);
+        }
+    }
+    private async Task LoadSystemIconAsync(ArchiveRow row)
+    {
+        if(!row.UseSystemIcons)return;
+        try
+        {
+            var icon=await SystemFileIcons.ForAsync(row.Entry);
+            if(icon!=null&&row.UseSystemIcons&&settings.UseSystemArchiveEntryIcons&&fileList?.Items.Contains(row)==true)row.SystemIcon=icon;
+        }
+        catch{}
+    }
     private void SyncSelectAllCheck()
     {
-        if(selectAllCheck==null||fileList==null)return;
+        if((selectAllCheck==null&&gridSelectAllCheck==null)||fileList==null)return;
         var total=fileList.Items.Count;var selected=fileList.SelectedItems.Count;
         bool? state=total==0||selected==0?false:selected>=total?true:null;
         updatingSelectAll=true;
-        try{selectAllCheck.IsEnabled=total>0;selectAllCheck.IsChecked=state;}
+        try
+        {
+            if(selectAllCheck!=null){selectAllCheck.IsEnabled=total>0;selectAllCheck.IsChecked=state;}
+            if(gridSelectAllCheck!=null){gridSelectAllCheck.IsEnabled=total>0;gridSelectAllCheck.IsChecked=state;}
+        }
         finally{updatingSelectAll=false;}
     }
     private Border CreateArchivePropertiesPanel()
@@ -167,21 +290,131 @@ public sealed partial class MainWindow
         if(updatingRows||selectionUpdateQueued)return;selectionUpdateQueued=true;
         DispatcherQueue.TryEnqueue(()=>{selectionUpdateQueued=false;UpdateSelectionDetails();});
     }
+    private void ShowColumnMenu(FrameworkElement anchor)
+    {
+        var menu=new MenuFlyout();
+        foreach(var column in ArchiveColumns().Where(column=>column.Bit!=0))
+        {
+            var item=new ToggleMenuFlyoutItem{Text=column.Label,IsChecked=settings.ShowsColumn(column.Bit)};
+            item.Click+=async(_,_)=>
+            {
+                var selected=SelectedRowsInViewOrder().Select(row=>(row.Entry.Index,row.FullPath)).ToHashSet();
+                var visible=settings.VisibleColumns;
+                if(item.IsChecked)visible|=column.Bit;else visible&=~column.Bit;
+                settings.VisibleColumns=UserSettings.NormalizeColumns(visible);settings.Save();
+                query=searchBox?.Text??query;preservedArchiveSelection=selected;
+                if(item.IsChecked&&(ArchiveMetadataMask()&~loadedArchiveMetadataMask)!=0)await EnsureArchiveMetadataAsync();
+                if(archive!=null)ShowArchive();
+            };
+            menu.Items.Add(item);
+        }
+        menu.ShowAt(anchor);
+    }
+    private uint ArchiveMetadataMask()=>(uint)(settings.VisibleColumns&(UserSettings.ColumnCreated|UserSettings.ColumnAccessed|UserSettings.ColumnAttributes|UserSettings.ColumnComment|UserSettings.ColumnCrc|UserSettings.ColumnMethod|UserSettings.ColumnCharacteristics|UserSettings.ColumnHostOS|UserSettings.ColumnVersion|UserSettings.ColumnVolumeIndex|UserSettings.ColumnOffset|UserSettings.ColumnFolders|UserSettings.ColumnFiles));
+    private async Task EnsureArchiveMetadataAsync()
+    {
+        if(archive==null)return;
+        var path=archive;var requested=ArchiveMetadataMask();
+        if((requested&~loadedArchiveMetadataMask)==0)return;
+        archiveMetadataCancellation?.Cancel();
+        var cancellation=new CancellationTokenSource();archiveMetadataCancellation=cancellation;
+        var version=++archiveMetadataReadVersion;var key=password;
+        StatusText.Text=T("正在读取所选列…","Reading selected columns…");
+        try
+        {
+            var refreshed=await engine.ListAsync(path,key,cancellation.Token,requested);
+            if(version!=archiveMetadataReadVersion||cancellation.IsCancellationRequested||!string.Equals(path,archive,StringComparison.OrdinalIgnoreCase))return;
+            entries=refreshed;cachedEntries=null;cachedFolder=null;loadedArchiveMetadataMask=requested;
+        }
+        catch(OperationCanceledException){}
+        catch(Exception ex){if(version==archiveMetadataReadVersion)Notify(ex.Message,InfoBarSeverity.Error);}
+        finally
+        {
+            if(ReferenceEquals(archiveMetadataCancellation,cancellation))archiveMetadataCancellation=null;
+            cancellation.Dispose();
+            if(version==archiveMetadataReadVersion)StatusText.Text=T("就绪 · 本地 7-Zip 26.05 引擎","Ready · local 7-Zip 26.05 engine");
+        }
+    }
+    private void SetArchiveViewMode(string mode)
+    {
+        settings.ArchiveViewMode=UserSettings.NormalizeArchiveViewMode(mode);
+        settings.Save();
+        ApplyArchiveViewMode();
+    }
+    private void ApplyArchiveViewMode()
+    {
+        if(fileList==null)return;
+        var gridMode=settings.ArchiveViewMode=="grid";
+        fileList.IsMultiSelectCheckBoxEnabled=!gridMode;
+        if(listViewToggle!=null){listViewToggle.IsChecked=!gridMode;StyleViewToggle(listViewToggle,!gridMode);}
+        if(gridViewToggle!=null){gridViewToggle.IsChecked=gridMode;StyleViewToggle(gridViewToggle,gridMode);}
+        if(gridSizeSlider!=null)gridSizeSlider.Visibility=gridMode?Visibility.Visible:Visibility.Collapsed;
+        if(gridSelectAllCheck!=null)gridSelectAllCheck.Visibility=gridMode?Visibility.Visible:Visibility.Collapsed;
+        if(selectAllCheck!=null)selectAllCheck.Visibility=gridMode?Visibility.Collapsed:Visibility.Visible;
+        if(archiveListHeader!=null)archiveListHeader.Visibility=gridMode?Visibility.Collapsed:Visibility.Visible;
+        if(archiveTableScroll!=null)
+        {
+            archiveTableScroll.HorizontalScrollMode=gridMode?ScrollMode.Disabled:ScrollMode.Enabled;
+            archiveTableScroll.HorizontalScrollBarVisibility=gridMode?ScrollBarVisibility.Disabled:ScrollBarVisibility.Auto;
+            if(archiveTableScroll.Content is FrameworkElement content)content.MinWidth=gridMode?0:640;
+        }
+        if(gridMode)
+        {
+            fileList.ItemsPanel=(ItemsPanelTemplate)XamlReader.Load("<ItemsPanelTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><ItemsWrapGrid Orientation=\"Horizontal\"/></ItemsPanelTemplate>");
+            fileList.ItemTemplate=CreateGridItemTemplate();
+            ApplyGridItemSize();
+            DispatcherQueue.TryEnqueue(()=>{fileList.UpdateLayout();ApplyGridItemSize();});
+        }
+        else
+        {
+            foreach(var row in fileList.Items.OfType<ArchiveRow>())row.Thumbnail=null;
+            fileList.ItemsPanel=(ItemsPanelTemplate)XamlReader.Load("<ItemsPanelTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><ItemsStackPanel/></ItemsPanelTemplate>");
+            fileList.ItemTemplate=CreateRowTemplate();
+        }
+        UpdateSelectionDetails();
+    }
+    private static void StyleViewToggle(ToggleButton button,bool selected)
+    {
+        button.Background=selected?(Brush)Application.Current.Resources["AccentFillColorDefaultBrush"]:new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        button.Foreground=selected?(Brush)Application.Current.Resources["TextOnAccentFillColorPrimaryBrush"]:(Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+    }
+    private void ApplyGridItemSize()
+    {
+        if(fileList?.ItemsPanelRoot is ItemsWrapGrid panel)
+        {
+            var width=UserSettings.NormalizeArchiveGridItemSize(settings.ArchiveGridItemSize);
+            var height=Math.Max(176,width*.82);
+            // ItemsWrapGrid.ItemWidth defaults to NaN ("use the first cell's size").
+            // NaN never satisfies a > comparison, so the size would never be applied.
+            if(double.IsNaN(panel.ItemWidth)||double.IsNaN(panel.ItemHeight)||Math.Abs(panel.ItemWidth-width)>.1||Math.Abs(panel.ItemHeight-height)>.1)
+            {
+                panel.ItemWidth=width;panel.ItemHeight=height;fileList.InvalidateMeasure();
+            }
+        }
+    }
+    private DataTemplate CreateGridItemTemplate()
+    {
+        var markup="""
+        <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><Grid Padding="10" RowSpacing="8" VerticalAlignment="Stretch"><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><Grid Grid.Row="0" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"><Grid HorizontalAlignment="Stretch" VerticalAlignment="Stretch"><FontIcon Glyph="{Binding Glyph}" Visibility="{Binding FolderIconVisibility}" FontSize="72" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/><Image Source="{Binding Icon}" Visibility="{Binding GridFallbackIconVisibility}" Width="80" Height="80" Stretch="Uniform"/><Image Source="{Binding Thumbnail}" Visibility="{Binding ThumbnailVisibility}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Stretch="Uniform"/></Grid><CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}" AutomationProperties.Name="{Binding Name}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="4" MinWidth="0" Background="Transparent"/></Grid><TextBlock Grid.Row="1" Text="{Binding Name}" TextAlignment="Center" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" HorizontalAlignment="Stretch"/><TextBlock Grid.Row="2" Text="{Binding SizeText}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Center" HorizontalAlignment="Stretch"/></Grid></DataTemplate>
+        """;
+        return (DataTemplate)XamlReader.Load(markup);
+    }
     private DataTemplate CreateRowTemplate()
     {
-        const string markup="""
-        <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><Grid MinHeight="48" ColumnSpacing="12" Padding="4,5"><Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="__NAME__"/><ColumnDefinition Width="__SIZE__"/><ColumnDefinition Width="__PACKED__"/><ColumnDefinition Width="__MODIFIED__"/></Grid.ColumnDefinitions><FontIcon Glyph="{Binding Glyph}" Visibility="{Binding FolderIconVisibility}" FontSize="20" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/><Image Source="{Binding Icon}" Visibility="{Binding FileIconVisibility}" Width="24" Height="24" Stretch="Uniform"/><TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/><TextBlock Grid.Column="2" Text="{Binding SizeText}" Margin="8,0,0,0" VerticalAlignment="Center" FontSize="12"/><TextBlock Grid.Column="3" Text="{Binding PackedSizeText}" Margin="8,0,0,0" VerticalAlignment="Center" FontSize="12"/><TextBlock Grid.Column="4" Text="{Binding ModifiedText}" Margin="8,0,0,0" VerticalAlignment="Center" FontSize="12"/></Grid></DataTemplate>
-        """;
+        var columns=VisibleArchiveColumns();
         static string Width(double value)=>value.ToString("0",System.Globalization.CultureInfo.InvariantCulture);
-        var nameWidth=nameColumnFixed?Width(nameColumnWidth):"*";
-        return (DataTemplate)XamlReader.Load(markup.Replace("__NAME__",nameWidth).Replace("__SIZE__",Width(sizeColumnWidth)).Replace("__PACKED__",Width(packedColumnWidth)).Replace("__MODIFIED__",Width(modifiedColumnWidth)));
+        var definitions=string.Concat(columns.Select(column=>"<ColumnDefinition Width=\""+(column.Bit==0?(nameColumnFixed?Width(nameColumnWidth):"*"):!settings.ShowsColumn(column.Bit)?"0":Width(column.Bit switch{UserSettings.ColumnSize=>sizeColumnWidth,UserSettings.ColumnPacked=>packedColumnWidth,UserSettings.ColumnModified=>modifiedColumnWidth,_=>column.Width}))+"\"/>"));
+        var cells=string.Concat(columns.Select((column,index)=>"<TextBlock Grid.Column=\""+(index+1)+"\" Text=\"{Binding "+column.Binding+"}\" Margin=\""+(index==0?"0":"8,0,0,0")+"\" VerticalAlignment=\"Center\" FontSize=\""+(index==0?"14":"12")+"\" TextTrimming=\"CharacterEllipsis\"/>"));
+        var markup="<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><Grid MinHeight=\"48\" ColumnSpacing=\"0\" Padding=\"4,5\"><Grid.ColumnDefinitions><ColumnDefinition Width=\"26\"/>"+definitions+"</Grid.ColumnDefinitions><FontIcon Glyph=\"{Binding Glyph}\" Visibility=\"{Binding FolderIconVisibility}\" FontSize=\"20\" Foreground=\"{ThemeResource AccentTextFillColorPrimaryBrush}\"/><Image Source=\"{Binding Icon}\" Visibility=\"{Binding FileIconVisibility}\" Width=\"24\" Height=\"24\" Stretch=\"Uniform\"/>"+cells+"</Grid></DataTemplate>";
+        return (DataTemplate)XamlReader.Load(markup);
     }
     // Dragging the boundary resizes the column it ends; rows update live through their
     // realized containers, and the template is rebuilt on release so future rows match.
     private void AddColumnResize(Grid header,int columnIndex,ColumnDefinition column,Action<double> store,double min,double max)
     {
         var line=new Microsoft.UI.Xaml.Shapes.Rectangle{Width=1,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Stretch,Fill=(Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"],Opacity=0.7,IsHitTestVisible=false};
-        var handle=new Grid{Width=16,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Stretch,Margin=new Thickness(0,0,-14,0),Background=new SolidColorBrush(Microsoft.UI.Colors.Transparent)};
+        // Center the resize hit target on the column edge so the divider meets the header background.
+        var handle=new Grid{Width=16,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Stretch,Margin=new Thickness(0,0,-8,0),Background=new SolidColorBrush(Microsoft.UI.Colors.Transparent)};
         handle.Children.Add(line);
         ToolTipService.SetToolTip(handle,T("拖动调整列宽","Drag to resize the column"));
         AutomationProperties.SetName(handle,T("调整列宽","Resize column"));
@@ -206,18 +439,21 @@ public sealed partial class MainWindow
     private void UpdateVisibleRowColumns()
     {
         if(fileList?.ItemsPanelRoot is not {} panel)return;
+        var columns=VisibleArchiveColumns();
         foreach(var child in panel.Children)
             if(child is ListViewItem item&&FindRowGrid(item) is {} grid)
             {
-                grid.ColumnDefinitions[1].Width=nameColumnFixed?new GridLength(nameColumnWidth):new GridLength(1,GridUnitType.Star);
-                grid.ColumnDefinitions[2].Width=new GridLength(sizeColumnWidth);
-                grid.ColumnDefinitions[3].Width=new GridLength(packedColumnWidth);
-                grid.ColumnDefinitions[4].Width=new GridLength(modifiedColumnWidth);
+                for(var i=0;i<columns.Length;i++)
+                {
+                    var column=columns[i];
+                    var width=column.Bit==0?nameColumnFixed?new GridLength(nameColumnWidth):new GridLength(1,GridUnitType.Star):new GridLength(!settings.ShowsColumn(column.Bit)?0:column.Bit switch{UserSettings.ColumnSize=>sizeColumnWidth,UserSettings.ColumnPacked=>packedColumnWidth,UserSettings.ColumnModified=>modifiedColumnWidth,_=>column.Width});
+                    grid.ColumnDefinitions[i+1].Width=width;
+                }
             }
     }
-    private static Grid? FindRowGrid(DependencyObject node)
+    private Grid? FindRowGrid(DependencyObject node)
     {
-        if(node is Grid grid&&grid.ColumnDefinitions.Count==5)return grid;
+        if(node is Grid grid&&grid.ColumnDefinitions.Count==VisibleArchiveColumns().Length+1)return grid;
         for(var i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)
             if(FindRowGrid(VisualTreeHelper.GetChild(node,i)) is {} found)return found;
         return null;

@@ -12,7 +12,7 @@ Store 版本以 MSIX 形式提交，构建入口是 `scripts/build-msix.ps1`，�
 |---|---|---|
 | Package/Identity/Name | `B8EC7EE8.New7z` | `Package.appxmanifest` 的 `<Identity Name="...">` |
 | Package/Identity/Publisher | `CN=7C74DB3A-AD98-46DA-A414-D5D981956821` | `<Identity Publisher="...">` |
-| Package/Properties/PublisherDisplayName | `王国梁` | `<Properties><PublisherDisplayName>` |
+| Package/Properties/PublisherDisplayName | `Seven` | `<Properties><PublisherDisplayName>` |
 
 包族名（PFN）：`B8EC7EE8.New7z_2n9mjq0a4yk0`；Store ID：`9N9T8LX28P3V`。
 

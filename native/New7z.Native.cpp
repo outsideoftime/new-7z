@@ -122,16 +122,16 @@ public:
 class Output final:public IOutStream {
   HANDLE file=INVALID_HANDLE_VALUE;
 public:
-  std::vector<unsigned char> bytes;UInt64 limit,written=0;bool memory;
-  Output(const wchar_t* path,UInt64 cap):limit(cap),memory(!path){if(path)file=CreateFileW(path,GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);}
+  std::vector<unsigned char> bytes;UInt64 limit,written=0;bool memory,discard;
+  Output(const wchar_t* path,UInt64 cap,bool discardOutput=false):limit(cap),memory(!path&&!discardOutput),discard(discardOutput){if(path)file=CreateFileW(path,GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);}
   ~Output(){if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);}
-  bool valid()const{return memory||file!=INVALID_HANDLE_VALUE;}
+  bool valid()const{return memory||discard||file!=INVALID_HANDLE_VALUE;}
   HRESULT setModifiedTime(UInt64 value){if(!value)return S_OK;FILETIME time{DWORD(value),DWORD(value>>32)};return SetFileTime(file,nullptr,nullptr,&time)?S_OK:HRESULT_FROM_WIN32(GetLastError());}
   REFS
   METHOD(QueryInterface,(REFIID iid,void** out)){*out=nullptr;if(iid==IID_IUnknown||iid==IID_ISequentialOutStream||iid==IID_IOutStream)*out=static_cast<IOutStream*>(this);if(!*out)return E_NOINTERFACE;AddRef();return S_OK;}
-  METHOD(Write,(const void* data,UInt32 size,UInt32* processed)){if(processed)*processed=0;if(written>limit||size>limit-written)return SizeLimit;try{if(memory){const auto p=static_cast<const unsigned char*>(data);bytes.insert(bytes.end(),p,p+size);}else{DWORD n=0;if(!WriteFile(file,data,size,&n,nullptr))return HRESULT_FROM_WIN32(GetLastError());if(n!=size)return E_FAIL;}written+=size;if(processed)*processed=size;return S_OK;}catch(...){return E_OUTOFMEMORY;}}
-  METHOD(Seek,(Int64 offset,UInt32 origin,UInt64* pos)){if(memory)return E_NOTIMPL;LARGE_INTEGER move{},result{};move.QuadPart=offset;if(!SetFilePointerEx(file,move,&result,origin))return HRESULT_FROM_WIN32(GetLastError());if(pos)*pos=result.QuadPart;return S_OK;}
-  METHOD(SetSize,(UInt64 size)){if(memory)return E_NOTIMPL;LARGE_INTEGER zero{},old{},target{};target.QuadPart=size;if(!SetFilePointerEx(file,zero,&old,FILE_CURRENT)||!SetFilePointerEx(file,target,nullptr,FILE_BEGIN)||!SetEndOfFile(file)||!SetFilePointerEx(file,old,nullptr,FILE_BEGIN))return HRESULT_FROM_WIN32(GetLastError());return S_OK;}
+  METHOD(Write,(const void* data,UInt32 size,UInt32* processed)){if(processed)*processed=0;if(written>limit||size>limit-written)return SizeLimit;try{if(memory){const auto p=static_cast<const unsigned char*>(data);bytes.insert(bytes.end(),p,p+size);}else if(!discard){DWORD n=0;if(!WriteFile(file,data,size,&n,nullptr))return HRESULT_FROM_WIN32(GetLastError());if(n!=size)return E_FAIL;}written+=size;if(processed)*processed=size;return S_OK;}catch(...){return E_OUTOFMEMORY;}}
+  METHOD(Seek,(Int64 offset,UInt32 origin,UInt64* pos)){if(memory||discard)return E_NOTIMPL;LARGE_INTEGER move{},result{};move.QuadPart=offset;if(!SetFilePointerEx(file,move,&result,origin))return HRESULT_FROM_WIN32(GetLastError());if(pos)*pos=result.QuadPart;return S_OK;}
+  METHOD(SetSize,(UInt64 size)){if(memory||discard)return E_NOTIMPL;LARGE_INTEGER zero{},old{},target{};target.QuadPart=size;if(!SetFilePointerEx(file,zero,&old,FILE_CURRENT)||!SetFilePointerEx(file,target,nullptr,FILE_BEGIN)||!SetEndOfFile(file)||!SetFilePointerEx(file,old,nullptr,FILE_BEGIN))return HRESULT_FROM_WIN32(GetLastError());return S_OK;}
 };
 class OpenCallback final:public IArchiveOpenCallback,public ICryptoGetTextPassword {
   Status& status;
@@ -161,7 +161,21 @@ struct Archive {
   }
 };
 std::wstring quote(const wchar_t* s){std::wstring out=L"\"";for(;*s;s++){switch(*s){case L'"':out+=L"\\\"";break;case L'\\':out+=L"\\\\";break;case L'\n':out+=L"\\n";break;case L'\r':out+=L"\\r";break;case L'\t':out+=L"\\t";break;default:if(*s<32){wchar_t b[8];swprintf_s(b,L"\\u%04x",unsigned(*s));out+=b;}else out+=*s;}}return out+L"\"";}
+std::wstring quote(const std::wstring& s){return quote(s.c_str());}
 UInt64 number(const PROPVARIANT& v){return v.vt==VT_UI8?v.uhVal.QuadPart:v.vt==VT_UI4?v.ulVal:0;}
+std::wstring propText(const PROPVARIANT& v){
+  if(v.vt==VT_BSTR)return v.bstrVal?std::wstring(v.bstrVal):L"";
+  if(v.vt==VT_BOOL)return v.boolVal==VARIANT_TRUE?L"true":L"false";
+  if(v.vt==VT_UI8||v.vt==VT_UI4)return std::to_wstring(number(v));
+  if(v.vt==VT_UI2)return std::to_wstring(v.uiVal);
+  if(v.vt==VT_UI1)return std::to_wstring(v.bVal);
+  if(v.vt==VT_I8)return std::to_wstring(v.hVal.QuadPart);
+  if(v.vt==VT_I4)return std::to_wstring(v.lVal);
+  if(v.vt==VT_I2)return std::to_wstring(v.iVal);
+  if(v.vt==VT_I1)return std::to_wstring(v.cVal);
+  return L"";
+}
+std::wstring jsonText(const PROPVARIANT& v){return v.vt==VT_EMPTY?L"null":quote(propText(v));}
 bool propBool(const PROPVARIANT& v){return v.vt==VT_BOOL&&v.boolVal!=VARIANT_FALSE;}
 static bool archiveLink(IInArchive* archive,UInt32 index){
   Variant link,hard,attributes,posix;
@@ -479,7 +493,47 @@ API int __cdecl NzComment(const wchar_t* path,const wchar_t* password,wchar_t** 
     memcpy(*comment,text.c_str(),n);return S_OK;
   }catch(...){return E_OUTOFMEMORY;}
 }
-API int __cdecl NzList(const wchar_t* path,const wchar_t* password,wchar_t** json,Progress progress,void* ctx){*json=nullptr;try{Archive a(password,progress,ctx);HRESULT hr=a.open(path);if(FAILED(hr))return hr;UInt32 count=0;if(FAILED(hr=a.archive->GetNumberOfItems(&count)))return hr;if(count>1000000)return SizeLimit;std::wstring text=L"[";for(UInt32 i=0;i<count;i++){if(FAILED(a.status.report(i)))return E_ABORT;Variant name,size,packed,dir,encrypted,time,link,hard,attrs;a.archive->GetProperty(i,kpidPath,&name.v);a.archive->GetProperty(i,kpidSize,&size.v);a.archive->GetProperty(i,kpidPackSize,&packed.v);a.archive->GetProperty(i,kpidIsDir,&dir.v);a.archive->GetProperty(i,kpidEncrypted,&encrypted.v);a.archive->GetProperty(i,kpidMTime,&time.v);a.archive->GetProperty(i,kpidSymLink,&link.v);a.archive->GetProperty(i,kpidHardLink,&hard.v);a.archive->GetProperty(i,kpidAttrib,&attrs.v);if(i)text+=L",";UInt64 ft=time.v.vt==VT_FILETIME?(UInt64(time.v.filetime.dwHighDateTime)<<32)|time.v.filetime.dwLowDateTime:0;text+=L"{\"Index\":"+std::to_wstring(i)+L",\"Path\":"+quote(name.v.vt==VT_BSTR?name.v.bstrVal:L"content")+L",\"Size\":"+std::to_wstring(number(size.v))+L",\"PackedSize\":"+(packed.v.vt==VT_EMPTY?L"null":std::to_wstring(number(packed.v)))+L",\"IsDirectory\":"+(propBool(dir.v)?L"true":L"false")+L",\"Encrypted\":"+(propBool(encrypted.v)?L"true":L"false")+L",\"IsLink\":"+(archiveLink(a.archive.p,i)?L"true":L"false")+L",\"FileTime\":"+std::to_wstring(ft)+L"}";}text+=L"]";const auto n=(text.size()+1)*sizeof(wchar_t);*json=static_cast<wchar_t*>(CoTaskMemAlloc(n));if(!*json)return E_OUTOFMEMORY;memcpy(*json,text.c_str(),n);return S_OK;}catch(...){return E_OUTOFMEMORY;}}
+constexpr UInt32 MetadataCreated=8,MetadataAccessed=16,MetadataAttributes=32,MetadataComment=128,MetadataCrc=256,MetadataMethod=512,MetadataCharacteristics=1024,MetadataHostOS=2048,MetadataVersion=4096,MetadataVolume=8192,MetadataOffset=16384,MetadataFolders=32768,MetadataFiles=65536;
+API int __cdecl NzList(const wchar_t* path,const wchar_t* password,UInt32 metadataMask,wchar_t** json,Progress progress,void* ctx){
+  *json=nullptr;
+  try{
+    Archive a(password,progress,ctx);HRESULT hr=a.open(path);if(FAILED(hr))return hr;
+    UInt32 count=0;if(FAILED(hr=a.archive->GetNumberOfItems(&count)))return hr;if(count>1000000)return SizeLimit;
+    std::wstring text=L"[";
+    for(UInt32 i=0;i<count;i++){
+      if(FAILED(a.status.report(i)))return E_ABORT;
+      Variant name,size,packed,dir,encrypted,modified,created,accessed,link,hard,attrs,comment,crc,method,characteristics,host,version,volume,offset,folders,files;
+      a.archive->GetProperty(i,kpidPath,&name.v);a.archive->GetProperty(i,kpidSize,&size.v);a.archive->GetProperty(i,kpidPackSize,&packed.v);
+      a.archive->GetProperty(i,kpidIsDir,&dir.v);a.archive->GetProperty(i,kpidEncrypted,&encrypted.v);a.archive->GetProperty(i,kpidMTime,&modified.v);
+      if(metadataMask&MetadataCreated)a.archive->GetProperty(i,kpidCTime,&created.v);
+      if(metadataMask&MetadataAccessed)a.archive->GetProperty(i,kpidATime,&accessed.v);
+      if(metadataMask&MetadataAttributes)a.archive->GetProperty(i,kpidAttrib,&attrs.v);
+      if(metadataMask&MetadataComment)a.archive->GetProperty(i,kpidComment,&comment.v);
+      if(metadataMask&MetadataCrc)a.archive->GetProperty(i,kpidCRC,&crc.v);
+      if(metadataMask&MetadataMethod)a.archive->GetProperty(i,kpidMethod,&method.v);
+      if(metadataMask&MetadataCharacteristics)a.archive->GetProperty(i,kpidCharacts,&characteristics.v);
+      if(metadataMask&MetadataHostOS)a.archive->GetProperty(i,kpidHostOS,&host.v);
+      if(metadataMask&MetadataVersion)a.archive->GetProperty(i,kpidUnpackVer,&version.v);
+      if(metadataMask&MetadataVolume)a.archive->GetProperty(i,kpidVolumeIndex,&volume.v);
+      if(metadataMask&MetadataOffset)a.archive->GetProperty(i,kpidOffset,&offset.v);
+      if(metadataMask&MetadataFolders)a.archive->GetProperty(i,kpidNumSubDirs,&folders.v);
+      if(metadataMask&MetadataFiles)a.archive->GetProperty(i,kpidNumSubFiles,&files.v);
+      if(i)text+=L",";
+      auto ft=[](const PROPVARIANT& v)->UInt64{return v.vt==VT_FILETIME?(UInt64(v.filetime.dwHighDateTime)<<32)|v.filetime.dwLowDateTime:0;};
+      text+=L"{\"Index\":"+std::to_wstring(i)+L",\"Path\":"+quote(name.v.vt==VT_BSTR?name.v.bstrVal:L"content")+
+        L",\"Size\":"+std::to_wstring(number(size.v))+L",\"PackedSize\":"+(packed.v.vt==VT_EMPTY?L"null":std::to_wstring(number(packed.v)))+
+        L",\"IsDirectory\":"+(propBool(dir.v)?L"true":L"false")+L",\"Encrypted\":"+(propBool(encrypted.v)?L"true":L"false")+
+        L",\"IsLink\":"+(archiveLink(a.archive.p,i)?L"true":L"false")+L",\"FileTime\":"+std::to_wstring(ft(modified.v))+
+        L",\"CreatedFileTime\":"+std::to_wstring(ft(created.v))+L",\"AccessedFileTime\":"+std::to_wstring(ft(accessed.v))+
+        L",\"Attributes\":"+jsonText(attrs.v)+L",\"ItemComment\":"+jsonText(comment.v)+L",\"Crc\":"+jsonText(crc.v)+
+        L",\"Method\":"+jsonText(method.v)+L",\"Characteristics\":"+jsonText(characteristics.v)+L",\"HostOS\":"+jsonText(host.v)+
+        L",\"Version\":"+jsonText(version.v)+L",\"VolumeIndex\":"+jsonText(volume.v)+L",\"Offset\":"+jsonText(offset.v)+
+        L",\"FolderCount\":"+jsonText(folders.v)+L",\"FileCount\":"+jsonText(files.v)+L"}";
+    }
+    text+=L"]";const auto n=(text.size()+1)*sizeof(wchar_t);*json=static_cast<wchar_t*>(CoTaskMemAlloc(n));if(!*json)return E_OUTOFMEMORY;
+    memcpy(*json,text.c_str(),n);return S_OK;
+  }catch(...){return E_OUTOFMEMORY;}
+}
 static bool matchesArchiveName(IInArchive* archive,UInt32 index,const wchar_t* expected){
   if(!expected)return true;
   Variant value;if(FAILED(archive->GetProperty(index,kpidPath,&value.v)))return false;
@@ -488,6 +542,18 @@ static bool matchesArchiveName(IInArchive* archive,UInt32 index,const wchar_t* e
   while(!actual.empty()&&actual.back()==L'/')actual.pop_back();
   while(!wanted.empty()&&wanted.back()==L'/')wanted.pop_back();
   return actual==wanted;
+}
+static int testEntry(const wchar_t* path,const wchar_t* password,UInt32 index,Progress progress,void* ctx,const wchar_t* expected){
+  try{
+    Archive a(password,progress,ctx);HRESULT hr=a.open(path);if(FAILED(hr))return hr;
+    if(!matchesArchiveName(a.archive.p,index,expected))return HRESULT(0x80040205);
+    if(archiveLink(a.archive.p,index))return E_INVALIDARG;
+    Ptr<Output> stream;stream.p=new Output(nullptr,UINT64_MAX,true);
+    Ptr<ExtractCallback> callback;callback.p=new ExtractCallback(a.status,stream.p);
+    hr=a.archive->Extract(&index,1,0,callback.p);
+    if(FAILED(hr))return a.status.passwordAsked&&hr!=E_ABORT?PasswordRequired:hr;
+    return callback->result;
+  }catch(...){return E_OUTOFMEMORY;}
 }
 static int extractOne(const wchar_t* path,const wchar_t* password,UInt32 index,const wchar_t* output,UInt64 limit,unsigned char** data,UInt64* size,Progress progress,void* ctx,const wchar_t* expected){if(data)*data=nullptr;if(size)*size=0;try{Archive a(password,progress,ctx);HRESULT hr=a.open(path);if(FAILED(hr))return hr;if(!matchesArchiveName(a.archive.p,index,expected))return HRESULT(0x80040205);if(archiveLink(a.archive.p,index))return E_INVALIDARG;Variant property;a.archive->GetProperty(index,kpidSize,&property.v);if(number(property.v)>limit)return SizeLimit;Ptr<Output> stream;stream.p=new Output(output,limit);if(!stream->valid())return HRESULT_FROM_WIN32(GetLastError());Ptr<ExtractCallback> callback;callback.p=new ExtractCallback(a.status,stream.p);hr=a.archive->Extract(&index,1,0,callback.p);if(FAILED(hr))return a.status.passwordAsked&&hr!=E_ABORT?PasswordRequired:hr;if(FAILED(callback->result))return callback->result;if(!output&&data&&size){*size=stream->bytes.size();*data=static_cast<unsigned char*>(CoTaskMemAlloc(size_t(*size?*size:1)));if(!*data)return E_OUTOFMEMORY;if(*size)memcpy(*data,stream->bytes.data(),size_t(*size));}return S_OK;}catch(...){return E_OUTOFMEMORY;}}
 static int extractBatch(const wchar_t* path,const wchar_t* password,const UInt32* indices,const wchar_t* const* outputs,const UInt64* limits,UInt32 count,ExtractItem itemCallback,Progress progress,void* ctx,const wchar_t* const* expected){
@@ -522,6 +588,7 @@ static int extractBatch(const wchar_t* path,const wchar_t* password,const UInt32
 }
 API int __cdecl NzExtract(const wchar_t* path,const wchar_t* password,UInt32 index,const wchar_t* output,UInt64 limit,unsigned char** data,UInt64* size,Progress progress,void* ctx){return extractOne(path,password,index,output,limit,data,size,progress,ctx,nullptr);}
 API int __cdecl NzExtractChecked(const wchar_t* path,const wchar_t* password,UInt32 index,const wchar_t* output,UInt64 limit,unsigned char** data,UInt64* size,Progress progress,void* ctx,const wchar_t* expected){return extractOne(path,password,index,output,limit,data,size,progress,ctx,expected);}
+API int __cdecl NzTestEntry(const wchar_t* path,const wchar_t* password,UInt32 index,Progress progress,void* ctx,const wchar_t* expected){return testEntry(path,password,index,progress,ctx,expected);}
 API int __cdecl NzExtractBatch(const wchar_t* path,const wchar_t* password,const UInt32* indices,const wchar_t* const* outputs,const UInt64* limits,UInt32 count,ExtractItem itemCallback,Progress progress,void* ctx){return extractBatch(path,password,indices,outputs,limits,count,itemCallback,progress,ctx,nullptr);}
 API int __cdecl NzExtractBatchChecked(const wchar_t* path,const wchar_t* password,const UInt32* indices,const wchar_t* const* outputs,const UInt64* limits,UInt32 count,ExtractItem itemCallback,Progress progress,void* ctx,const wchar_t* const* expected){if(count&&!expected)return E_INVALIDARG;return extractBatch(path,password,indices,outputs,limits,count,itemCallback,progress,ctx,expected);}
 API int __cdecl NzTest(const wchar_t* path,const wchar_t* password,Progress progress,void* ctx){try{Archive a(password,progress,ctx);HRESULT hr=a.open(path);if(FAILED(hr))return hr;Ptr<ExtractCallback> callback;callback.p=new ExtractCallback(a.status,nullptr);hr=a.archive->Extract(nullptr,UInt32(-1),1,callback.p);return FAILED(hr)?hr:callback->result;}catch(...){return E_FAIL;}}

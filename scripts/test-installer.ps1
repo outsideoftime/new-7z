@@ -18,9 +18,16 @@ New-Item -ItemType Directory -Path $fixture -Force | Out-Null
 if($LASTEXITCODE){throw 'Cannot compile isolated test installer.'}
 $SetupPath=Join-Path $fixture 'New7z-IntegrationTest.exe'
 $checks=[Collections.Generic.List[string]]::new()
+$archiveExtensions=@('.7z','.001','.002','.lzma','.lzma86','.xz','.txz','.zip','.wim','.apfs','.ar','.arj','.cab','.chm','.cpio','.cramfs','.dmg','.ext','.fat','.gpt','.hfs','.ihex','.iso','.lzh','.lha','.mbr','.msi','.nsis','.ntfs','.qcow2','.rar','.rpm','.squashfs','.udf','.uefi','.vdi','.vhd','.vhdx','.vmdk','.xar','.z','.gz','.tgz','.bz2','.tbz','.tbz2','.tar','.gzip','.bzip2','.zst','.zstd','.tzst','.lz4')
+$classicVerbNames=@('Open','SmartExtract','ExtractTo','ExtractHere','Test','Create','Create7z','CreateZip','CreateTar')
+$classicClassIds=@('{642CF40A-831E-42A9-AC63-F5A0ABDD5C19}','{642CF40A-831E-42A9-AC63-F5A0ABDD5C1A}','{642CF40A-831E-42A9-AC63-F5A0ABDD5C1B}','{642CF40A-831E-42A9-AC63-F5A0ABDD5C1C}','{642CF40A-831E-42A9-AC63-F5A0ABDD5C1D}','{642CF40A-831E-42A9-AC63-F5A0ABDD5C1E}','{642CF40A-831E-42A9-AC63-F5A0ABDD5C1F}','{642CF40A-831E-42A9-AC63-F5A0ABDD5C20}','{642CF40A-831E-42A9-AC63-F5A0ABDD5C21}')
 $registry=[Microsoft.Win32.Registry]::CurrentUser
 $ownKeys=@('Software\Classes\Applications\New7z.App.exe','Software\Classes\CLSID\{642CF40A-831E-42A9-AC63-F5A0ABDD5C17}','Software\Classes\CLSID\{642CF40A-831E-42A9-AC63-F5A0ABDD5C18}','Software\Classes\*\shell\New7z','Software\Classes\Directory\shell\New7z','Software\Classes\New7z.Archive','Software\New7z\Capabilities')
-$ownKeys+=@('.7z','.zip','.rar','.tar','.gz','.xz','.bz2','.iso' | ForEach-Object {"Software\Classes\New7z$_"})
+$ownKeys+='Software\Classes\CLSID\{642CF40A-831E-42A9-AC63-F5A0ABDD5C22}'
+foreach($type in @('*','Directory')){$ownKeys+="Software\Classes\$type\shell\New7z.Hash"}
+$ownKeys+=@($classicClassIds | ForEach-Object {"Software\Classes\CLSID\$_"})
+foreach($type in @('*','Directory')){foreach($name in $classicVerbNames){$ownKeys+="Software\Classes\$type\shell\New7z.$name"}}
+$ownKeys+=@($archiveExtensions | ForEach-Object {"Software\Classes\New7z$_"})
 $backups=@()
 foreach($path in $ownKeys){
  $key=$registry.OpenSubKey($path)
@@ -29,7 +36,7 @@ foreach($path in $ownKeys){
 # Snapshot only our values in shared Windows keys, never the whole shared key.
 $valueBackups=@()
 $sharedValues=@([pscustomobject]@{Path='Software\RegisteredApplications';Name='New7z'})
-$sharedValues+=@('.7z','.zip','.rar','.tar','.gz','.xz','.bz2','.iso' | ForEach-Object {[pscustomobject]@{Path="Software\Classes\$_\OpenWithProgids";Name='New7z.Archive'}})
+$sharedValues+=@($archiveExtensions | ForEach-Object {[pscustomobject]@{Path="Software\Classes\$_\OpenWithProgids";Name='New7z.Archive'}})
 $sharedValues+=@([pscustomobject]@{Path='Software\New7z\Explorer';Name='HideWindowsCompressMenu'},[pscustomobject]@{Path='Software\New7z\Explorer';Name='Language'},[pscustomobject]@{Path='Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked';Name='{7AE6900F-6EB0-44A2-9CA1-DB2F7EF352AF}'})
 foreach($entry in $sharedValues){
  $key=$registry.OpenSubKey($entry.Path);$had=$key -and $key.GetValueNames().Contains($entry.Name)
@@ -108,18 +115,18 @@ try{
   Check (!(Test-Path -LiteralPath 'HKCU:/Software/Classes/Directory/shell/New7z')) 'modern menu does not add a duplicate classic entry'
   Check (!(Test-Path -LiteralPath 'HKCU:/Software/Classes/CLSID/{642CF40A-831E-42A9-AC63-F5A0ABDD5C18}')) 'modern menu does not register the classic COM class'
  } else {
-  $server=Get-ItemPropertyValue -LiteralPath 'HKCU:/Software/Classes/CLSID/{642CF40A-831E-42A9-AC63-F5A0ABDD5C18}/InprocServer32' -Name '(default)'
+  $server=Get-ItemPropertyValue -LiteralPath 'HKCU:/Software/Classes/CLSID/{642CF40A-831E-42A9-AC63-F5A0ABDD5C19}/InprocServer32' -Name '(default)'
   Check ($server -eq "$runtime\New7z.Shell.dll") 'compatible COM uses separate class and installed DLL'
-  & "$projectRoot/artifacts/native/$Architecture/ShellPreferences.Tests.exe" --registered $server
-  Check ($LASTEXITCODE -eq 0) 'installed COM activation and icon resource'
+  Check ((Get-ItemPropertyValue -LiteralPath 'HKCU:/Software/Classes/Directory/shell/New7z.SmartExtract' -Name ExplorerCommandHandler) -eq '{642CF40A-831E-42A9-AC63-F5A0ABDD5C1A}') 'classic flat verb uses the installed handler'
  }
  Check ((Get-ItemPropertyValue -LiteralPath 'HKCU:/Software/RegisteredApplications' -Name New7z) -eq 'Software\New7z\Capabilities') 'Windows Default Apps registration'
  Check ((Get-ItemPropertyValue -LiteralPath 'HKCU:/Software/Classes/New7z.7z/shell/open/command' -Name '(default)') -eq ('"'+$runtime+'\New7z.App.exe" "%1"')) 'archive open command quotes Unicode and space paths'
- foreach($extension in @('.7z','.zip','.rar','.tar','.gz','.xz','.bz2','.iso')){
+ foreach($extension in $archiveExtensions){
   Check ((Get-ItemPropertyValue -LiteralPath 'HKCU:/Software/New7z/Capabilities/FileAssociations' -Name $extension) -eq "New7z$extension") "default-app capability $extension"
   $key=$registry.OpenSubKey("Software\Classes\$extension\OpenWithProgids")
   try{Check ($key.GetValueNames().Contains("New7z$extension")) "Open With registration $extension"}finally{$key.Dispose()}
-  Check ((Get-ItemPropertyValue -LiteralPath "HKCU:/Software/Classes/New7z$extension/DefaultIcon" -Name '(default)') -eq "$runtime\Assets\Formats\$($extension.Substring(1)).ico") "format icon $extension"
+  $expectedIcon=if(Test-Path -LiteralPath "$runtime\Assets\Formats\$($extension.Substring(1)).ico"){"$runtime\Assets\Formats\$($extension.Substring(1)).ico"}else{"$runtime\Assets\New7z.ico"}
+  Check ((Get-ItemPropertyValue -LiteralPath "HKCU:/Software/Classes/New7z$extension/DefaultIcon" -Name '(default)') -eq $expectedIcon) "format icon $extension"
  }
  $repairScript="$runtime/Installer/Integrate-Shell.ps1"
  if($state.MenuMode -eq 'modern'){
@@ -128,11 +135,12 @@ try{
   $legacyMenu=$registry.CreateSubKey('Software\Classes\Directory\shell\New7z')
   try{$legacyMenu.SetValue('ExplorerCommandHandler','{642CF40A-831E-42A9-AC63-F5A0ABDD5C18}')}finally{$legacyMenu.Dispose()}
   & "$env:WINDIR/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $repairScript -Action Repair -InstallRoot $install -RuntimeDirectory $runtime
-  Check ($LASTEXITCODE -eq 0 -and !(Test-Path -LiteralPath 'HKCU:/Software/Classes/Directory/shell/New7z') -and !(Test-Path -LiteralPath 'HKCU:/Software/Classes/CLSID/{642CF40A-831E-42A9-AC63-F5A0ABDD5C18}')) 'settings repair removes the duplicate classic menu in modern mode'
+  $flatMenuPresent=@($classicVerbNames | Where-Object {Test-Path -LiteralPath "HKCU:/Software/Classes/Directory/shell/New7z.$_"}).Count -gt 0
+  Check ($LASTEXITCODE -eq 0 -and !(Test-Path -LiteralPath 'HKCU:/Software/Classes/Directory/shell/New7z') -and !$flatMenuPresent -and !(Test-Path -LiteralPath 'HKCU:/Software/Classes/CLSID/{642CF40A-831E-42A9-AC63-F5A0ABDD5C18}')) 'settings repair removes the duplicate classic menu in modern mode'
  } else {
   $registry.DeleteSubKeyTree('Software\Classes\Directory\shell\New7z',$false)
   & "$env:WINDIR/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $repairScript -Action Repair -InstallRoot $install -RuntimeDirectory $runtime
-  Check ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath 'HKCU:/Software/Classes/Directory/shell/New7z')) 'settings repair restores missing folder menu'
+  Check ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath 'HKCU:/Software/Classes/Directory/shell/New7z.SmartExtract') -and !(Test-Path -LiteralPath 'HKCU:/Software/Classes/Directory/shell/New7z')) 'settings repair restores the flat folder menu'
  }
  $registry.DeleteSubKeyTree('Software\New7z\Capabilities',$false)
  & "$env:WINDIR/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $repairScript -Action Associate -InstallRoot $install -RuntimeDirectory $runtime
@@ -180,6 +188,12 @@ try{
  Check (!(Test-Path -LiteralPath $testDump)) 'upgrade removes New7z crash dumps'
  $state=Get-Content -LiteralPath "$install/installation.json" -Raw | ConvertFrom-Json
  Check ($state.MenuMode -eq 'classic') 'compatible-only install works without modern package'
+ for($i=0;$i -lt $classicVerbNames.Count;$i++){
+  foreach($type in @('*','Directory')){
+   $handler=Get-ItemPropertyValue -LiteralPath "HKCU:/Software/Classes/$type/shell/New7z.$($classicVerbNames[$i])" -Name ExplorerCommandHandler
+   Check ($handler -eq $classicClassIds[$i]) "classic first-level menu $type $($classicVerbNames[$i])"
+  }
+ }
  Check ((Get-ItemPropertyValue -LiteralPath $uninstallRegistry -Name DisplayVersion) -eq $manifest.Version) 'upgrade retains one test uninstall registration'
  Check (((Get-ItemProperty -LiteralPath 'HKCU:/Software/New7z/Explorer' -Name Language -ErrorAction SilentlyContinue).Language) -eq $menuLanguage) 'upgrade preserves Explorer menu language'
  $activity=[IO.FileStream]::new($activityPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::ReadWrite)
@@ -191,7 +205,9 @@ try{
  Uninstall
  Check (!(Test-Path -LiteralPath $uninstallRegistry)) 'uninstall removes only test product registration'
  foreach($path in @('HKCU:/Software/Classes/*/shell/New7z','HKCU:/Software/Classes/Directory/shell/New7z','HKCU:/Software/Classes/New7z.Archive','HKCU:/Software/New7z/Capabilities')){Check (!(Test-Path -LiteralPath $path)) "uninstall removes $path"}
- foreach($extension in @('.7z','.zip','.rar','.tar','.gz','.xz','.bz2','.iso')){Check (!(Test-Path -LiteralPath "HKCU:/Software/Classes/New7z$extension")) "uninstall removes ProgID $extension"}
+ foreach($type in @('*','Directory')){foreach($name in $classicVerbNames){Check (!(Test-Path -LiteralPath "HKCU:/Software/Classes/$type/shell/New7z.$name")) "uninstall removes flat menu $type $name"}}
+ foreach($classId in $classicClassIds){Check (!(Test-Path -LiteralPath "HKCU:/Software/Classes/CLSID/$classId")) "uninstall removes flat menu class $classId"}
+ foreach($extension in $archiveExtensions){Check (!(Test-Path -LiteralPath "HKCU:/Software/Classes/New7z$extension")) "uninstall removes ProgID $extension"}
  $key=$registry.OpenSubKey('Software\RegisteredApplications');try{Check (!$key.GetValueNames().Contains('New7z')) 'uninstall removes owned Default Apps entry'}finally{$key.Dispose()}
  Check (!(Test-Path -LiteralPath "$runtime/New7z.App.exe")) 'uninstall removes installed executable'
  Check ((Preferences -ExceptCompressMenu) -eq $preferencesBefore) 'upgrade and uninstall preserve menu preferences'

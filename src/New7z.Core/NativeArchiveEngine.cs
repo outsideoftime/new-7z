@@ -39,11 +39,11 @@ internal sealed class NativeArchiveEngine
             _ => new IOException(Loc.T($"文件操作失败（0x{code:X8}）：{Marshal.GetExceptionForHR(code)?.Message}", $"File operation failed (0x{code:X8}): {Marshal.GetExceptionForHR(code)?.Message}"))
         };
     }
-    public Task<IReadOnlyList<ArchiveEntry>> ListAsync(string path, string? password = null, CancellationToken cancellation = default) => Task.Run<IReadOnlyList<ArchiveEntry>>(() =>
+    public Task<IReadOnlyList<ArchiveEntry>> ListAsync(string path,string? password=null,CancellationToken cancellation=default,uint metadataMask=0)=>Task.Run<IReadOnlyList<ArchiveEntry>>(() =>
     {
         cancellation.ThrowIfCancellationRequested();
         var callback = Callback(cancellation, null);
-        Check(NativeMethods.NzList(System.IO.Path.GetFullPath(path), password, out var json, callback, IntPtr.Zero), cancellation);
+        Check(NativeMethods.NzList(System.IO.Path.GetFullPath(path),password,metadataMask,out var json,callback,IntPtr.Zero), cancellation);
         try { return JsonSerializer.Deserialize(Marshal.PtrToStringUni(json)!,ArchiveJsonContext.Default.ListArchiveEntry) ?? []; }
         finally { NativeMethods.NzFree(json); GC.KeepAlive(callback); }
     }, cancellation);
@@ -207,7 +207,7 @@ internal sealed class NativeArchiveEngine
         archive=System.IO.Path.GetFullPath(archive);
         (limits??ExtractionLimits.Default).Validate(entries);
         var zone=MarkOfTheWeb.Read(archive);
-        var root=System.IO.Path.GetFullPath(destination);Directory.CreateDirectory(root);EnsureNoReparse(root);
+        var root=System.IO.Path.GetFullPath(destination);
         var archiveParts=(archive.EndsWith(".001",StringComparison.OrdinalIgnoreCase)?ArchiveVolumes.Parts(archive[..^4]):[archive]).ToHashSet(StringComparer.OrdinalIgnoreCase);
         // Preflight every path before creating any output, including entries hidden by directory structure.
         var plans=new List<ExtractionItem>(entries.Count);
@@ -219,6 +219,16 @@ internal sealed class NativeArchiveEngine
             if(archiveParts.Contains(target))throw new IOException(Loc.T("不能用解压内容替换源压缩包或分卷。", "Extracted content cannot replace the source archive or its volumes."));
             plans.Add(new(entry,target,entry.IsDirectory?"":System.IO.Path.Combine(System.IO.Path.GetDirectoryName(target)!,".new7z-"+OperationId+"-"+entry.Index+".partial")));
         }
+        // Verify one encrypted stream before creating the destination or any archive
+        // directories. A bad password must leave no empty extraction tree behind.
+        var passwordProbe=plans.Where(p=>p.Entry.Encrypted&&!p.Entry.IsDirectory&&p.Entry.Size>0).OrderBy(p=>p.Entry.Size).FirstOrDefault();
+        if(passwordProbe!=null)
+        {
+            var probeCallback=Callback(cancellation,null);
+            Check(NativeMethods.NzTestEntry(archive,password,passwordProbe.Entry.Index,probeCallback,IntPtr.Zero,passwordProbe.Entry.NormalizedPath),cancellation);
+            GC.KeepAlive(probeCallback);
+        }
+        Directory.CreateDirectory(root);EnsureNoReparse(root);
         foreach(var item in plans.Where(p=>p.Entry.IsDirectory)){cancellation.ThrowIfCancellationRequested();EnsureNoReparse(item.Target);Directory.CreateDirectory(item.Target);}
         var files=plans.Where(p=>!p.Entry.IsDirectory).ToArray();
         var byIndex=files.ToDictionary(p=>p.Entry.Index);

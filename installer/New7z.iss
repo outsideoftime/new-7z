@@ -1,5 +1,5 @@
 #ifndef AppVersion
- #define AppVersion "1.0.12"
+ #define AppVersion "1.0.15"
 #endif
 #ifndef BuildId
  #error BuildId is required

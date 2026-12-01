@@ -121,6 +121,7 @@ public sealed partial class MainWindow
     private async Task VerifyUiAsync(string input,string reportPath)
     {
         var report=new Dictionary<string,string>();
+        var originalViewMode=settings.ArchiveViewMode;
         try
         {
             var volumes=new VolumeSizeField();ShowContent(volumes.View);Root.UpdateLayout();
@@ -157,6 +158,25 @@ public sealed partial class MainWindow
             if(!AppEnvironment.IsPackaged&&(intervalChoice==null||intervalChoice.Items.Count!=5||intervalChoice.SelectedIndex<0))throw new IOException("Automatic update interval controls did not render.");
             if(intervalChoice!=null){intervalChoice.IsDropDownOpen=true;Root.UpdateLayout();intervalChoice.IsDropDownOpen=false;}
             report["UpdateInterval"]="native interval selector renders five options and opens without saving preferences";
+            settingsLabels.Clear();CollectSettingsLabels(ContentHost);
+            if(!settingsLabels.Contains(T("最近使用","Recent")))throw new IOException("Recent setting did not render in General.");
+            if(settingsLabels.Contains(T("任务历史","Task history")))throw new IOException("Task history setting still rendered in General.");
+            settingsCategory="explorer";RenderPage();Root.UpdateLayout();
+            settingsLabels.Clear();CollectSettingsLabels(ContentHost);
+            if(settingsLabels.Contains(T("任务历史","Task history"))||settingsLabels.Contains(T("最近使用","Recent")))throw new IOException("Task settings rendered in the Context menu category.");
+            var previousShowRecent=settings.ShowRecent;
+            try
+            {
+                settings.ShowRecent=false;SelectPage("home");Root.UpdateLayout();
+                settingsLabels.Clear();CollectSettingsLabels(ContentHost);
+                if(settingsLabels.Contains(T("最近使用","Recent")))throw new IOException("Home still showed Recent while the setting was off.");
+                settings.ShowRecent=true;SelectPage("home");Root.UpdateLayout();
+                settingsLabels.Clear();CollectSettingsLabels(ContentHost);
+                if(!settingsLabels.Contains(T("最近使用","Recent")))throw new IOException("Home did not show Recent while the setting was on.");
+                if(settingsLabels.Any(label=>label.Contains(T("无需另装 7-Zip","No separate 7-Zip needed"))))throw new IOException("Home still showed the removed drop-area description.");
+            }
+            finally{settings.ShowRecent=previousShowRecent;SelectPage("settings");settingsCategory="general";RenderPage();Root.UpdateLayout();}
+            report["Recent"]="recent toggle hides and shows Home Recent and renders only in General; the task history setting is gone";
             var previousTheme=settings.FormatIconTheme;
             var previousIcons=settings.FormatIcons;settings.FormatIcons=[];
             try
@@ -193,6 +213,7 @@ public sealed partial class MainWindow
             var failedJob=new ArchiveJob("verification failed job","verification target"){Status="Failed: verification",Active=false,Percent=100};
             jobs.Add(taskJob);jobs.Add(failedJob);
             SelectPage("tasks");Root.UpdateLayout();
+            if(clearTaskHistoryButton?.IsEnabled!=true||clearTaskHistoryButton.Content as string!=T("清空已完成任务","Clear completed tasks"))throw new IOException("Clear completed tasks action was not offered for a failed task.");
             var taskContent=ContentHost.Children[0];
             CompleteJob(taskJob);await Task.Delay(50);Root.UpdateLayout();
             if(jobs.Contains(taskJob)||!jobs.Contains(failedJob)||!ReferenceEquals(taskContent,ContentHost.Children[0]))throw new IOException("Task completion did not remove only the successful job in place.");
@@ -209,10 +230,11 @@ public sealed partial class MainWindow
             SelectPage("tasks");Root.UpdateLayout();CompleteJob(lastJob);
             await Task.Delay(50);Root.UpdateLayout();lastJob.Cancellation.Dispose();
             if(tasksEmptyCard==null||(sharedTaskViews.Count==0&&tasksEmptyCard.Visibility!=Visibility.Visible))throw new IOException("Task empty state did not appear after the last successful job.");
+            if(sharedTaskViews.Count==0&&clearTaskHistoryButton?.IsEnabled==true)throw new IOException("Clear completed tasks action remained enabled without failed or cancelled records.");
             SelectPage("home");SelectPage("tasks");Root.UpdateLayout();
             taskLabels.Clear();ReadTaskLabels(ContentHost);
             if(taskLabels.Contains(taskJob.Title)||taskLabels.Contains(lastJob.Title))throw new IOException("Completed task reappeared after navigation.");
-            report["Tasks"]="successful job removed in place without rebuilding the page; failed job at 100% retained; last completion shows empty state; no completed jobs after navigation";
+            report["Tasks"]="successful job removed in place without rebuilding the page; failed job at 100% retained; clear completed tasks stays visible and is enabled only while ended records exist; last completion shows empty state; no completed jobs after navigation";
             var attempts=0;var retryName="verification retry "+Guid.NewGuid().ToString("N");
             QueueJob(retryName,"verification target",(_,_)=>++attempts==1?Task.FromException(new IOException("expected retry probe")):Task.CompletedTask,false);
             for(var wait=0;wait<600&&jobs.Any(job=>job.Title==retryName&&job.Active);wait++)await Task.Delay(50);
@@ -231,6 +253,9 @@ public sealed partial class MainWindow
             report["BatchExtraction"]="two archives extract into separate folders; independent tasks finish and the per-archive summary remains visible";
             await OpenArchiveAsync(input,false);
             if(archive==null||entries.Count==0)throw new IOException("Archive UI did not load.");
+            // The archive checks below describe the list layout; the saved view mode is user
+            // state, so force list here without persisting it.
+            if(settings.ArchiveViewMode!="list"){settings.ArchiveViewMode="list";ApplyArchiveViewMode();Root.UpdateLayout();}
             var firstDirectory=entries.FirstOrDefault(e=>e.IsDirectory);
             if(firstDirectory!=null){folder=firstDirectory.NormalizedPath;ShowArchive();}
             await Task.Delay(200);Root.UpdateLayout();
@@ -255,8 +280,9 @@ public sealed partial class MainWindow
             if(archiveProperties.Any(string.IsNullOrEmpty))throw new IOException("Archive properties did not render.");
             if(archiveFileCountText!.Text!=entries.Count(entry=>!entry.IsDirectory).ToString("N0")||archivePackedSizeText!.Text!=New7z.Core.ByteSize.Format((ulong)new FileInfo(input).Length))throw new IOException("Properties do not describe the whole archive.");
             var expectedComment=(await engine.CommentAsync(input)).Trim();
-            var commentBlock=archivePropertiesPanel.FindName("CommentBlock") as StackPanel;
-            var commentText=archivePropertiesPanel.FindName("CommentText") as TextBlock;
+            var propertiesPanel=archivePropertiesPanel??throw new IOException("Archive properties panel was not created.");
+            var commentBlock=propertiesPanel.FindName("CommentBlock") as StackPanel;
+            var commentText=propertiesPanel.FindName("CommentText") as TextBlock;
             if(expectedComment.Length>0)
             {
                 for(var wait=0;wait<100&&commentBlock!.Visibility!=Visibility.Visible;wait++)await Task.Delay(50);
@@ -283,7 +309,7 @@ public sealed partial class MainWindow
             var images=new List<Image>();
             void ReadImages(DependencyObject node){if(node is Image view)images.Add(view);for(var i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)ReadImages(VisualTreeHelper.GetChild(node,i));}
             await Task.Delay(200);Root.UpdateLayout();ReadImages(fileList);
-            if(fileList.Items.OfType<ArchiveRow>().Any(row=>!row.Entry.IsDirectory)&&!images.Any(view=>view.Source is BitmapImage bitmap&&bitmap.PixelWidth>0))throw new IOException("File type icons did not decode in the native list.");
+            if(fileList.Items.OfType<ArchiveRow>().Any(row=>!row.Entry.IsDirectory)&&!images.Any(view=>view.Source switch{BitmapImage bitmap=>bitmap.PixelWidth>0,SoftwareBitmapSource=>true,_=>false}))throw new IOException("File type icons did not decode in the native list.");
             var archiveButtons=new List<string>();
             void ReadButtons(DependencyObject node){if(node is Button button&&button.Content is string label)archiveButtons.Add(label);for(var i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)ReadButtons(VisualTreeHelper.GetChild(node,i));}
             ReadButtons(ContentHost);
@@ -389,6 +415,7 @@ public sealed partial class MainWindow
             report["Result"]="PASS";
         }
         catch(Exception ex){report["Result"]="FAIL";report["Error"]=ex.ToString();}
+        finally{settings.ArchiveViewMode=originalViewMode;}
         await File.WriteAllTextAsync(reportPath,JsonSerializer.Serialize(report,AppJsonContext.Default.DictionaryStringString));
         Close();
     }

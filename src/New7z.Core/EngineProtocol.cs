@@ -23,6 +23,7 @@ internal sealed record EngineRequest
     public int Level {get;init;}=5;
     public bool EncryptNames {get;init;}
     public string? Method {get;init;}
+    public uint MetadataMask {get;init;}
 }
 internal sealed record EngineMessage
 {
@@ -65,7 +66,7 @@ public static class EngineWorker
             }
             switch(request.Action)
             {
-                case "list":result=result with{Entries=(await engine.ListAsync(request.Path,request.Password,token).ConfigureAwait(false)).ToArray()};break;
+                case "list":result=result with{Entries=(await engine.ListAsync(request.Path,request.Password,token,request.MetadataMask).ConfigureAwait(false)).ToArray()};break;
                 case "read":result=result with{Bytes=await engine.ReadAsync(request.Path,request.Entries.Single(),request.Password,request.ReadLimit,token).ConfigureAwait(false)};break;
                 case "comment":result=result with{Comment=await engine.CommentAsync(request.Path,request.Password,token).ConfigureAwait(false)};break;
                 case "test":await engine.TestAsync(request.Path,request.Password,progress,token).ConfigureAwait(false);break;

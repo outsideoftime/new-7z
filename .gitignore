@@ -12,6 +12,7 @@ artifacts/
 !/7zSdk/7z2605-src.7z
 !/7zSdk/DOC/
 !/7zSdk/bin/
+!/7zSdk/patches/
 /7zSdk/bin/*
 !/7zSdk/bin/x64/
 /7zSdk/bin/x64/*

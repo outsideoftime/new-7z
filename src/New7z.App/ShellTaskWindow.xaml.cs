@@ -31,6 +31,8 @@ public sealed partial class ShellTaskWindow:Window
     private VolumeSizeField? volumes;
     private long volumeSize;
     private ContentDialog? activeDialog;
+    private int extractionFailureHresult;
+    private string? passwordStoreNotice;
 
     internal ShellTaskWindow(ShellRequest? shellRequest,string? error=null)
     {
@@ -38,6 +40,7 @@ public sealed partial class ShellTaskWindow:Window
         Heading.Text=T("准备任务","Preparing Task");StatusText.Text=T("正在准备…","Preparing…");
         AutomationProperties.SetName(Progress,T("任务进度","Task progress"));
         RetryButton.Content=T("重试","Retry");FolderButton.Content=T("打开文件夹","Open Folder");
+        FeedbackButton.Content=T("反馈解压问题","Report extraction issue");
         StartButton.Content=T("开始","Start");CancelButton.Content=T("取消任务","Cancel Task");
         Title="New7z · "+T("任务","Task");
         if(AppWindow.Presenter is OverlappedPresenter presenter)
@@ -141,7 +144,9 @@ public sealed partial class ShellTaskWindow:Window
             void UpdateEncryption(){volumes.SetFormat(format.SelectedItem?.ToString()??"7z");var noPassword=format.SelectedIndex>=2;if(noPassword)secret.Password="";secret.IsEnabled=!noPassword;level.IsEnabled=format.SelectedIndex!=2;method.IsEnabled=format.SelectedIndex<2;streamHint.Visibility=format.SelectedIndex>=3?Visibility.Visible:Visibility.Collapsed;encryptNames.IsEnabled=format.SelectedIndex==0&&secret.Password.Length>0;if(!encryptNames.IsEnabled)encryptNames.IsChecked=false;}
             format.SelectionChanged+=(_,_)=>{output.Text=System.IO.Path.ChangeExtension(output.Text,format.SelectedItem.ToString());UpdateMethods();UpdateEncryption();};
             secret.PasswordChanged+=(_,_)=>UpdateEncryption();
-            Configuration.Children.Add(format);Configuration.Children.Add(method);Configuration.Children.Add(level);Configuration.Children.Add(volumes.View);Configuration.Children.Add(secret);Configuration.Children.Add(encryptNames);Configuration.Children.Add(streamHint);UpdateMethods();UpdateEncryption();
+            Configuration.Children.Add(format);Configuration.Children.Add(method);Configuration.Children.Add(level);Configuration.Children.Add(volumes.View);Configuration.Children.Add(secret);
+            Configuration.Children.Add(new TextBlock{Text=T("压缩包创建成功后，密码会加密保存在此 Windows 用户下，可在设置 → 密码管理中查看或删除。","After the archive is created, its password is encrypted for this Windows user. Manage it in Settings → Password manager."),TextWrapping=TextWrapping.Wrap});
+            Configuration.Children.Add(encryptNames);Configuration.Children.Add(streamHint);UpdateMethods();UpdateEncryption();
         }
         else
         {
@@ -200,9 +205,10 @@ public sealed partial class ShellTaskWindow:Window
     private async Task RunAsync()
     {
         if(running)return;running=true;cancellation.Dispose();cancellation=new();
+        passwordStoreNotice=null;
         TaskScrollViewer.VerticalAlignment=VerticalAlignment.Top;
         Configuration.Visibility=Visibility.Collapsed;StartButton.Visibility=Visibility.Collapsed;
-        RetryButton.Visibility=Visibility.Collapsed;FolderButton.Visibility=Visibility.Collapsed;Message.IsOpen=false;
+        RetryButton.Visibility=Visibility.Collapsed;FeedbackButton.Visibility=Visibility.Collapsed;FolderButton.Visibility=Visibility.Collapsed;Message.IsOpen=false;
         ProgressSection.Visibility=Visibility.Visible;Progress.IsIndeterminate=true;Progress.Value=0;PercentText.Text="";
         CancelButton.Content=T("取消任务","Cancel Task");CancelButton.IsEnabled=true;
         DestinationText.Text=(request!.Action=="test"?T("位置：","Location: "):T("保存到：","Save to: "))+destination;
@@ -234,17 +240,23 @@ public sealed partial class ShellTaskWindow:Window
                     if(string.IsNullOrEmpty(methodName))methodName=CompressionOptions.Default(UserSettings.Load(),kind);
                     var compression=level?.SelectedIndex switch{1=>1,2=>9,_=>5};
                     await engine.CreateAsync(targets[0],request.Paths,kind,compression,secret?.Password,encryptNames?.IsChecked==true,methodName,progress,cancellation.Token,volumeSize);
+                    RememberPassword(ArchiveVolumes.FirstPath(targets[0],volumeSize),secret?.Password);
                 }
                 else await ProcessArchiveAsync(request.Paths[i],targets[i],progress);
             }
             Progress.IsIndeterminate=false;Progress.Value=100;PercentText.Text="100%";StatusText.Text=T("已完成","Completed");
             ShowMessage(request.Action=="test"?T("完整性测试通过","Integrity Test Passed"):creating?T("压缩完成","Compression Complete"):T("解压完成","Extraction Complete"),request.Action=="test"?T("所选压缩包未发现完整性错误。","No integrity errors were found in the selected archives."):T("文件已保存到目标位置。","Files were saved to the target location."),InfoBarSeverity.Success);
+            if(!string.IsNullOrEmpty(passwordStoreNotice))ShowMessage(T("任务已完成，但密码库未更新","Task completed, but the password manager was not updated"),passwordStoreNotice,InfoBarSeverity.Warning);
             succeeded=true;
             running=false; // Ignore progress callbacks already posted before completion.
             PersistSharedTask(T("已完成","Completed"));
         }
         catch(OperationCanceledException){Progress.IsIndeterminate=false;StatusText.Text=T("已取消","Cancelled");PersistSharedTask(StatusText.Text);ShowMessage(T("任务已取消","Task Cancelled"),T("已完成的输出保留，当前未完成的临时文件已清理。","Completed output is kept; unfinished temporary files have been cleaned up."),InfoBarSeverity.Informational);}
-        catch(Exception ex){ShowFailure(ex.Message);PersistSharedTask(T("失败：","Failed: ")+ex.Message);RetryButton.Visibility=Visibility.Visible;}
+        catch(Exception ex)
+        {
+            ShowFailure(ex.Message);PersistSharedTask(T("失败：","Failed: ")+ex.Message);RetryButton.Visibility=Visibility.Visible;
+            if(request.Action.StartsWith("extract",StringComparison.Ordinal)){extractionFailureHresult=ex.HResult;FeedbackButton.Visibility=Visibility.Visible;}
+        }
         finally
         {
             running=false;secret?.SetValue(PasswordBox.PasswordProperty,"");
@@ -264,7 +276,7 @@ public sealed partial class ShellTaskWindow:Window
     }
     private async Task ProcessArchiveAsync(string source,string target,IProgress<EngineProgress> progress)
     {
-        string? key=request!.Password;
+        string? key=request!.Password??FindSavedPassword(source);
         while(true)
         {
             cancellation.Token.ThrowIfCancellationRequested();
@@ -288,21 +300,48 @@ public sealed partial class ShellTaskWindow:Window
                     }
                     await engine.ExtractAsync(source,entries,actualTarget,(ConflictPolicy)(conflict?.SelectedIndex??0),key,progress,cancellation.Token);
                 }
+                RememberPassword(source,key);
                 return;
             }
             catch(ArchivePasswordException)
             {
+                if(key!=null){ForgetPassword(source);key=null;}
                 Progress.IsIndeterminate=true;StatusText.Text=T("等待输入密码","Waiting for password");
+                // The prompt is taller than the progress layout; grow the window so the
+                // saved-password chooser and dialog footer are not clipped.
+                ResizeToHeight(560);
                 var password=new PasswordBox{Header=T("压缩包密码","Archive Password"),PasswordRevealMode=PasswordRevealMode.Peek};
                 var content=new StackPanel{Spacing=12};content.Children.Add(new TextBlock{Text=System.IO.Path.GetFileName(source),TextWrapping=TextWrapping.Wrap});content.Children.Add(password);
+                if(SavedPasswordPicker.Create(password) is {} savedPasswords)content.Children.Add(savedPasswords);
+                content.Children.Add(new TextBlock{Text=T("密码验证成功后会加密保存在此 Windows 用户下，可在设置 → 密码管理中查看或删除。","After validation, the password is encrypted for this Windows user. Manage it in Settings → Password manager."),TextWrapping=TextWrapping.Wrap});
                 if(key!=null)content.Children.Add(new TextBlock{Text=T("密码不正确，请重新输入。","Incorrect password. Try again."),TextWrapping=TextWrapping.Wrap});
                 var dialog=CreateDialog(T("输入密码","Enter Password"),content,T("继续","Continue"));
                 dialog.Opened+=(_,_)=>password.Focus(FocusState.Programmatic);
-                if(await ShowDialogAsync(dialog)!=ContentDialogResult.Primary)throw new OperationCanceledException();
-                key=password.Password;password.Password="";cancellation.Token.ThrowIfCancellationRequested();
+                try
+                {
+                    if(await ShowDialogAsync(dialog)!=ContentDialogResult.Primary)throw new OperationCanceledException();
+                    key=password.Password;password.Password="";
+                }
+                finally{Root.DispatcherQueue.TryEnqueue(ResizeToContent);}
+                cancellation.Token.ThrowIfCancellationRequested();
                 StatusText.Text=request!.Action=="test"?T("正在测试…","Testing…"):T("正在解压…","Extracting…");
             }
         }
+    }
+    private string? FindSavedPassword(string path)
+    {
+        try{return PasswordStore.Find(path);}
+        catch(Exception ex){passwordStoreNotice=ex.Message;return null;}
+    }
+    private void RememberPassword(string path,string? value)
+    {
+        try{PasswordStore.Remember(path,value);}
+        catch(Exception ex){passwordStoreNotice=ex.Message;}
+    }
+    private void ForgetPassword(string path)
+    {
+        try{PasswordStore.Forget(path);}
+        catch(Exception ex){passwordStoreNotice=ex.Message;}
     }
     private void ShowMessage(string title,string text,InfoBarSeverity severity)
     {
@@ -316,6 +355,13 @@ public sealed partial class ShellTaskWindow:Window
     {
         Progress.IsIndeterminate=false;StatusText.Text=T("未完成","Not Completed");CancelButton.Content=T("关闭","Close");
         ShowMessage(T("任务未完成","Task Not Completed"),error,InfoBarSeverity.Error);
+    }
+    private async void Feedback_Click(object sender,RoutedEventArgs args)
+    {
+        if(request?.Paths is not {Length:>0} paths)return;
+        var index=Math.Clamp(batchIndex,0,paths.Length-1);
+        var result=await ExtractionFeedbackDialog.ShowAsync(Root.XamlRoot,Root.RequestedTheme,paths[index],Message.Message,extractionFailureHresult);
+        if(result==false)ShowMessage(T("无法打开 GitHub 反馈表单","Could not open the GitHub feedback form"),T("请手动访问 github.com/outsideoftime/new-7z/issues/new","Visit github.com/outsideoftime/new-7z/issues/new manually"),InfoBarSeverity.Warning);
     }
     private ContentDialog CreateDialog(string title,UIElement content,string primary)=>new(){Title=title,Content=content,PrimaryButtonText=primary,CloseButtonText=T("返回","Back"),DefaultButton=ContentDialogButton.Close,XamlRoot=Root.XamlRoot,RequestedTheme=Root.RequestedTheme};
     private async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog)

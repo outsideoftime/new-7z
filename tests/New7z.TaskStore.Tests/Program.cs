@@ -31,6 +31,10 @@ try
     var tasks=SharedTaskStore.ReadAll();
     Assert(tasks.Select(t=>t.Id).ToHashSet().SetEquals(["failed","cancelled","at-100"]),"Only completed/expired tasks must be removed; 100% alone is not completion");
     Assert(!File.Exists(Path.Combine(folder,"legacy-zh.json"))&&!File.Exists(Path.Combine(folder,"legacy-en.json")),"Legacy completed records must be deleted from disk");
+    SharedTaskStore.ClearEnded();
+    await SharedTaskStore.FlushAsync();
+    Assert(!File.Exists(Path.Combine(folder,"failed.json"))&&!File.Exists(Path.Combine(folder,"cancelled.json")),"Clearing completed tasks must remove failed and cancelled records");
+    Assert(SharedTaskStore.ReadAll().Any(t=>t.Id=="at-100"),"Clearing completed tasks must keep running records");
     Console.WriteLine($"PASS task store checks: {checks}");
 }
 finally{await SharedTaskStore.FlushAsync();if(Directory.Exists(root))Directory.Delete(root,true);}

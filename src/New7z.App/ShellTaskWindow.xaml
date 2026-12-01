@@ -19,6 +19,7 @@
   <Border x:Name="ActionFooter" Grid.Row="1" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" Background="{ThemeResource LayerFillColorDefaultBrush}" Padding="28,16">
    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
     <Button x:Name="RetryButton" Content="重试" Visibility="Collapsed" Click="Retry_Click" MinWidth="88"/>
+    <Button x:Name="FeedbackButton" Content="反馈解压问题" Visibility="Collapsed" Click="Feedback_Click" MinWidth="128"/>
     <Button x:Name="FolderButton" Content="打开文件夹" Visibility="Collapsed" Click="Folder_Click" MinWidth="108"/>
     <Button x:Name="StartButton" Content="开始" Visibility="Collapsed" Click="Start_Click" Style="{StaticResource AccentButtonStyle}" MinWidth="108"/>
     <Button x:Name="CancelButton" Content="取消任务" Click="Cancel_Click" MinWidth="88"/>

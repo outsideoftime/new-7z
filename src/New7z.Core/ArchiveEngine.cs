@@ -13,8 +13,8 @@ public sealed record SourceItem(string Path, string Name);
 // Only the worker initializes 7z.dll. A failed decoder never runs in the UI process.
 public sealed class ArchiveEngine
 {
-    public async Task<IReadOnlyList<ArchiveEntry>> ListAsync(string path,string? password=null,CancellationToken cancellation=default)
-        => (await RunAsync(new(){Action="list",Path=path,Password=password},null,cancellation).ConfigureAwait(false)).Entries??[];
+    public async Task<IReadOnlyList<ArchiveEntry>> ListAsync(string path,string? password=null,CancellationToken cancellation=default,uint metadataMask=0)
+        => (await RunAsync(new(){Action="list",Path=path,Password=password,MetadataMask=metadataMask},null,cancellation).ConfigureAwait(false)).Entries??[];
     public async Task<byte[]> ReadAsync(string path,ArchiveEntry entry,string? password=null,ulong limit=32UL*1024*1024,CancellationToken cancellation=default)
         => (await RunAsync(new(){Action="read",Path=path,Entries=[entry],Password=password,ReadLimit=limit},null,cancellation).ConfigureAwait(false)).Bytes??[];
     public async Task<string> CommentAsync(string path,string? password=null,CancellationToken cancellation=default)
@@ -39,6 +39,8 @@ public sealed class ArchiveEngine
     internal static async Task<EngineMessage> RunAsync(EngineRequest request,IProgress<EngineProgress>? progress,CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
+        if(request.Action is "list" or "read" or "comment" or "test" or "extract")
+            request=request with {Path=ArchiveFormats.NormalizeVolumePath(request.Path)};
         using var activity=ArchiveActivity.BeginTask();
         if((request.Action is "list" or "read" or "test" or "extract")&&request.Path.EndsWith(".001",StringComparison.OrdinalIgnoreCase))await Task.Run(()=>ArchiveVolumes.ValidateInput(request.Path),cancellation).ConfigureAwait(false);
         var host=Path.Combine(AppContext.BaseDirectory,"New7z.EngineHost.exe");

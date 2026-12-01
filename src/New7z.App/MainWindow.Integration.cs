@@ -35,7 +35,7 @@ public sealed partial class MainWindow
     {
         var card=Stack(14);
         card.Children.Add(Text(T("文件关联","File associations"),18,true));
-        card.Children.Add(Text(T("Microsoft Store 版本在安装包里声明了 7z、ZIP、RAR、TAR、GZ、XZ、BZ2、ISO 的关联，它们会自动出现在「打开方式」列表中。","The Microsoft Store build declares associations for 7z, ZIP, RAR, TAR, GZ, XZ, BZ2 and ISO in its package, so they appear in the \"Open with\" list automatically."),12));
+        card.Children.Add(Text(T("Microsoft Store 版本在安装包里声明了 7-Zip 官方支持的解包格式关联，它们会自动出现在「打开方式」列表中。","The Microsoft Store build declares associations for the official 7-Zip extraction formats, so they appear in the \"Open with\" list automatically."),12));
         card.Children.Add(Button(T("选择默认应用","Choose default apps"),(_,_)=>
         {
             try{Process.Start(new ProcessStartInfo("ms-settings:defaultapps"){UseShellExecute=true});}
@@ -48,7 +48,7 @@ public sealed partial class MainWindow
     private void AddAssociationSettings(StackPanel panel)
     {
         var card=Stack(14);card.Children.Add(Text(T("文件关联","File associations"),18,true));
-        card.Children.Add(Text(T("支持 7z、ZIP、RAR、TAR、GZ、XZ、BZ2、ISO。注册后可在 Windows「默认应用」中选择 New7z。","Supports 7z, ZIP, RAR, TAR, GZ, XZ, BZ2 and ISO. After registering, choose New7z in Windows Default apps."),12));
+        card.Children.Add(Text(T("支持 7-Zip 官方列出的全部解包格式及 Zstandard、LZ4 单文件流。注册后可在 Windows「默认应用」中选择 New7z。","Supports all extraction formats listed by 7-Zip, plus Zstandard and LZ4 single-file streams. After registering, choose New7z in Windows Default apps."),12));
         var feedback=new InfoBar{IsOpen=false,IsClosable=false};
         var register=Button(T("注册 / 修复文件关联","Register / repair associations"),(_,_)=>{});
         register.Click+=async(_,_)=>

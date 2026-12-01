@@ -284,6 +284,7 @@ public sealed partial class MainWindow
                 if(!entry.IsImage&&!entry.IsText)throw new NotSupportedException(T("暂不支持这种文件的内置预览。请先解压，再使用对应应用打开。","This file type cannot be previewed. Extract it and open it in its app."));
                 var loadedData=await engine.ReadAsync(currentArchive,entry,currentPassword,entry.IsText?2UL*1024*1024:32UL*1024*1024,token);
                 if(version!=sequence||token.IsCancellationRequested)return;
+                if(!string.IsNullOrEmpty(currentPassword))RememberPassword(currentArchive,currentPassword);
                 data=loadedData;
                 if(entry.IsText)RenderText();
                 else
@@ -301,7 +302,8 @@ public sealed partial class MainWindow
                 if(version!=sequence||token.IsCancellationRequested)return;host.Children.Clear();var error=Stack(12);error.Padding=new Thickness(24);error.Children.Add(Text(T("无法预览这个文件","Cannot preview this file"),18,true));error.Children.Add(Text(ex.Message));
                 if(ex is ArchivePasswordException)
                 {
-                    var secret=new PasswordBox{Header=T("输入密码后重试","Enter the password to retry"),PasswordRevealMode=PasswordRevealMode.Peek};error.Children.Add(secret);error.Children.Add(Button(T("使用此密码重试","Retry with this password"),async(_,_)=>{currentPassword=secret.Password;password=currentPassword;await LoadAsync();}));
+                    if(!string.IsNullOrEmpty(currentPassword)){ForgetPassword(currentArchive);currentPassword=null;password=null;}
+                    var secret=new PasswordBox{Header=T("输入密码后重试","Enter the password to retry"),PasswordRevealMode=PasswordRevealMode.Peek};error.Children.Add(secret);error.Children.Add(Button(T("使用此密码重试","Retry with this password"),async(_,_)=>{currentPassword=secret.Password;password=currentPassword;secret.Password="";await LoadAsync();}));
                 }
                 else error.Children.Add(Button(T("重新读取","Read again"),async(_,_)=>await LoadAsync()));
                 host.Children.Add(error);metadata.Text=T("读取未完成 · 源文件未修改","Not loaded · the archive is unchanged");

@@ -6,9 +6,9 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <MSBuildEnableWorkloadResolver>false</MSBuildEnableWorkloadResolver>
     <Deterministic>true</Deterministic>
-    <Version>1.0.12</Version>
+    <Version>1.0.15</Version>
     <Authors>New7z</Authors>
-    <Copyright>Copyright (c) 2026 王国梁</Copyright>
+    <Copyright>Copyright (c) 2026 Seven</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <New7zArchitecture Condition="'$(New7zArchitecture)' == '' And ('$(Platform)' == 'ARM64' Or '$(RuntimeIdentifier)' == 'win-arm64')">arm64</New7zArchitecture>
     <New7zArchitecture Condition="'$(New7zArchitecture)' == ''">x64</New7zArchitecture>

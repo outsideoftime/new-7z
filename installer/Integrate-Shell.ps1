@@ -25,6 +25,24 @@ if($env:TEMP -and (Test-Path -LiteralPath $env:TEMP)){
 $InstallRoot=[IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
 $statePath=Join-Path $InstallRoot 'installation.json'
 $classId='{642CF40A-831E-42A9-AC63-F5A0ABDD5C18}'
+$classicVerbs=@(
+ [pscustomobject]@{Name='Open';ClassId='{642CF40A-831E-42A9-AC63-F5A0ABDD5C19}'},
+ [pscustomobject]@{Name='SmartExtract';ClassId='{642CF40A-831E-42A9-AC63-F5A0ABDD5C1A}'},
+ [pscustomobject]@{Name='ExtractTo';ClassId='{642CF40A-831E-42A9-AC63-F5A0ABDD5C1B}'},
+ [pscustomobject]@{Name='ExtractHere';ClassId='{642CF40A-831E-42A9-AC63-F5A0ABDD5C1C}'},
+ [pscustomobject]@{Name='Test';ClassId='{642CF40A-831E-42A9-AC63-F5A0ABDD5C1D}'},
+ [pscustomobject]@{Name='Create';ClassId='{642CF40A-831E-42A9-AC63-F5A0ABDD5C1E}'},
+ [pscustomobject]@{Name='Create7z';ClassId='{642CF40A-831E-42A9-AC63-F5A0ABDD5C1F}'},
+ [pscustomobject]@{Name='CreateZip';ClassId='{642CF40A-831E-42A9-AC63-F5A0ABDD5C20}'},
+ [pscustomobject]@{Name='CreateTar';ClassId='{642CF40A-831E-42A9-AC63-F5A0ABDD5C21}'},
+ [pscustomobject]@{Name='HashCrc32';ClassId='{642CF40A-831E-42A9-AC63-F5A0ABDD5C23}'},
+ [pscustomobject]@{Name='HashSha1';ClassId='{642CF40A-831E-42A9-AC63-F5A0ABDD5C24}'},
+ [pscustomobject]@{Name='HashSha256';ClassId='{642CF40A-831E-42A9-AC63-F5A0ABDD5C25}'},
+ [pscustomobject]@{Name='HashAll';ClassId='{642CF40A-831E-42A9-AC63-F5A0ABDD5C26}'}
+)
+# Hash commands are no longer registered; they stay in the list above so Remove-Classic
+# also cleans registrations left by older versions.
+$registeredVerbs=@($classicVerbs|Where-Object {$_.Name -notlike 'Hash*'})
 $compressToClsid='{7AE6900F-6EB0-44A2-9CA1-DB2F7EF352AF}'
 $blockedPath='Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked'
 $classes=[Microsoft.Win32.Registry]::CurrentUser
@@ -34,27 +52,34 @@ if($RuntimeDirectory -and (Test-Path -LiteralPath "$RuntimeDirectory/ShellIdenti
 }
 function Owned-Path([string]$Path){return $Path -and $Path.StartsWith($InstallRoot+'\',[StringComparison]::OrdinalIgnoreCase)}
 function Remove-Classic {
- foreach($ownedClassId in @($classId,'{642CF40A-831E-42A9-AC63-F5A0ABDD5C17}')){
+ $classIds=@($classId,'{642CF40A-831E-42A9-AC63-F5A0ABDD5C17}','{642CF40A-831E-42A9-AC63-F5A0ABDD5C22}')+@($classicVerbs|ForEach-Object {$_.ClassId})
+ foreach($ownedClassId in $classIds){
  $class=$classes.OpenSubKey("Software\Classes\CLSID\$ownedClassId\InprocServer32")
  $owned=$false
  if($class){try{$owned=Owned-Path ([string]$class.GetValue(''))}finally{$class.Dispose()}}
  if(!$owned){continue}
- foreach($type in @('*','Directory')){
-  $path="Software\Classes\$type\shell\New7z"
-  $key=$classes.OpenSubKey($path)
-  $remove=$false
-  if($key){try{$remove=$key.GetValue('ExplorerCommandHandler') -eq $ownedClassId}finally{$key.Dispose()}}
-  if($remove){$classes.DeleteSubKeyTree($path,$false)}
+  foreach($type in @('*','Directory')){
+   foreach($name in @('New7z','New7z.Hash')+@($classicVerbs|ForEach-Object {'New7z.'+$_.Name})){
+    $path="Software\Classes\$type\shell\$name"
+    $key=$classes.OpenSubKey($path)
+    $remove=$false
+    if($key){try{$remove=$key.GetValue('ExplorerCommandHandler') -eq $ownedClassId}finally{$key.Dispose()}}
+    if($remove){$classes.DeleteSubKeyTree($path,$false)}
+   }
  }
  $classes.DeleteSubKeyTree("Software\Classes\CLSID\$ownedClassId",$false)
  }
 }
 function Register-Classic {
- $server=$classes.CreateSubKey("Software\Classes\CLSID\$classId\InprocServer32")
- try{$server.SetValue('',"$RuntimeDirectory\New7z.Shell.dll");$server.SetValue('ThreadingModel','Apartment')}finally{$server.Dispose()}
+ foreach($verb in $registeredVerbs){
+  $server=$classes.CreateSubKey("Software\Classes\CLSID\$($verb.ClassId)\InprocServer32")
+  try{$server.SetValue('',"$RuntimeDirectory\New7z.Shell.dll");$server.SetValue('ThreadingModel','Apartment')}finally{$server.Dispose()}
+ }
  foreach($type in @('*','Directory')){
-  $key=$classes.CreateSubKey("Software\Classes\$type\shell\New7z")
-  try{$key.SetValue('MUIVerb','New7z');$key.SetValue('Icon',"$RuntimeDirectory\New7z.Shell.dll,-101");$key.SetValue('ExplorerCommandHandler',$classId);$key.SetValue('CommandStateSync','')}finally{$key.Dispose()}
+  foreach($verb in $registeredVerbs){
+   $key=$classes.CreateSubKey("Software\Classes\$type\shell\New7z.$($verb.Name)")
+   try{$key.SetValue('Icon',"$RuntimeDirectory\New7z.Shell.dll,-101");$key.SetValue('ExplorerCommandHandler',$verb.ClassId);$key.SetValue('CommandStateSync','')}finally{$key.Dispose()}
+  }
  }
 }
 function Notify-Explorer {
@@ -106,7 +131,8 @@ function Restore-WindowsCompressMenu {
   }
  }finally{$preferences.Dispose()}
 }
-$formats=@('.7z','.zip','.rar','.tar','.gz','.xz','.bz2','.iso')
+# Keep in sync with ArchiveFormats.FileExtensions and the package file-type associations.
+$formats=@('.7z','.001','.002','.lzma','.lzma86','.xz','.txz','.zip','.wim','.apfs','.ar','.arj','.cab','.chm','.cpio','.cramfs','.dmg','.ext','.fat','.gpt','.hfs','.ihex','.iso','.lzh','.lha','.mbr','.msi','.nsis','.ntfs','.qcow2','.rar','.rpm','.squashfs','.udf','.uefi','.vdi','.vhd','.vhdx','.vmdk','.xar','.z','.gz','.tgz','.bz2','.tbz','.tbz2','.tar','.gzip','.bzip2','.zst','.zstd','.tzst','.lz4')
 function Format-ProgId([string]$extension){return 'New7z.'+$extension.Substring(1)}
 function Test-OwnedProgId([string]$progId){
  $command=$classes.OpenSubKey("Software\Classes\$progId\shell\open\command")
@@ -130,7 +156,8 @@ function Register-Associations {
    $prog=$classes.CreateSubKey("Software\Classes\$progId")
    try{
     $prog.SetValue('','New7z '+$extension.Substring(1).ToUpperInvariant()+' 压缩包')
-    $icon=$prog.CreateSubKey('DefaultIcon');try{$icon.SetValue('',"$RuntimeDirectory\Assets\Formats\"+$extension.Substring(1)+'.ico')}finally{$icon.Dispose()}
+    $iconPath="$RuntimeDirectory\Assets\Formats\"+$extension.Substring(1)+'.ico';if(!(Test-Path -LiteralPath $iconPath)){$iconPath="$RuntimeDirectory\Assets\New7z.ico"}
+    $icon=$prog.CreateSubKey('DefaultIcon');try{$icon.SetValue('',$iconPath)}finally{$icon.Dispose()}
     $command=$prog.CreateSubKey('shell\open\command');try{$command.SetValue('','"'+$appExe+'" "%1"')}finally{$command.Dispose()}
    }finally{$prog.Dispose()}
    $associations.SetValue($extension,$progId)

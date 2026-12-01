@@ -9,12 +9,23 @@ public sealed class UserSettings
     public string Theme {get;set;}="system";
     public string Language {get;set;}="system";
     public string? IconPath {get;set;}
+    public bool UseSystemArchiveEntryIcons {get;set;}=true;
     public string FormatIconTheme {get;set;}="default";
     public string DefaultFormat {get;set;}="7z";
     public string Default7zMethod {get;set;}="LZMA2";
     public string DefaultZipMethod {get;set;}="Deflate";
     public Dictionary<string,string> FormatIcons {get;set;}=[];
     public string DoubleClickAction {get;set;}="open";
+    public bool ShowRecent {get;set;}=true;
+    public int VisibleColumns {get;set;}=ColumnSize|ColumnPacked|ColumnModified;
+    public string ArchiveViewMode {get;set;}="list";
+    public int ArchiveGridItemSize {get;set;}=192;
+    public int WindowWidth {get;set;}
+    public int WindowHeight {get;set;}
+    public bool WindowMaximized {get;set;}
+    public bool PaneExpanded {get;set;}=true;
+    public const int ColumnSize=1,ColumnPacked=2,ColumnModified=4,ColumnCreated=8,ColumnAccessed=16,ColumnAttributes=32,ColumnEncrypted=64,ColumnComment=128,ColumnCrc=256,ColumnMethod=512,ColumnCharacteristics=1024,ColumnHostOS=2048,ColumnVersion=4096,ColumnVolumeIndex=8192,ColumnOffset=16384,ColumnFolders=32768,ColumnFiles=65536;
+    public const int MinWindowWidth=900,MinWindowHeight=600;
     public bool AutoCheckUpdates {get;set;}=true;
     public int UpdateCheckIntervalMinutes {get;set;}=1440;
     public DateTime LastUpdateCheckUtc {get;set;}
@@ -37,6 +48,9 @@ public sealed class UserSettings
         value.Default7zMethod=CompressionMethods.Normalize("7z",value.Default7zMethod)??CompressionMethods.Default("7z");
         value.DefaultZipMethod=CompressionMethods.Normalize("zip",value.DefaultZipMethod)??CompressionMethods.Default("zip");
         value.DoubleClickAction=NormalizeDoubleClick(value.DoubleClickAction);
+        value.VisibleColumns=NormalizeColumns(value.VisibleColumns);
+        value.ArchiveViewMode=NormalizeArchiveViewMode(value.ArchiveViewMode);
+        value.ArchiveGridItemSize=NormalizeArchiveGridItemSize(value.ArchiveGridItemSize);
         if(!UpdateIntervals.Contains(value.UpdateCheckIntervalMinutes))value.UpdateCheckIntervalMinutes=1440;
         value.baseline=Serialize(value);return value;
     }
@@ -87,20 +101,29 @@ public sealed class UserSettings
     }
     private void Adopt(UserSettings value)
     {
-        Theme=value.Theme;Language=value.Language;IconPath=value.IconPath;FormatIconTheme=value.FormatIconTheme;
+        Theme=value.Theme;Language=value.Language;IconPath=value.IconPath;UseSystemArchiveEntryIcons=value.UseSystemArchiveEntryIcons;FormatIconTheme=value.FormatIconTheme;
         DefaultFormat=value.DefaultFormat;Default7zMethod=value.Default7zMethod;DefaultZipMethod=value.DefaultZipMethod;
-        DoubleClickAction=value.DoubleClickAction;
+        DoubleClickAction=value.DoubleClickAction;VisibleColumns=value.VisibleColumns;ArchiveViewMode=value.ArchiveViewMode;ArchiveGridItemSize=value.ArchiveGridItemSize;ShowRecent=value.ShowRecent;
+        WindowWidth=value.WindowWidth;WindowHeight=value.WindowHeight;WindowMaximized=value.WindowMaximized;PaneExpanded=value.PaneExpanded;
         FormatIcons=value.FormatIcons;Recent=value.Recent;AutoCheckUpdates=value.AutoCheckUpdates;
         UpdateCheckIntervalMinutes=value.UpdateCheckIntervalMinutes;LastUpdateCheckUtc=value.LastUpdateCheckUtc;
         baseline=Serialize(this);
     }
     public static string NormalizeDoubleClick(string? value)=>string.Equals(value,"smart-extract",StringComparison.OrdinalIgnoreCase)?"smart-extract":"open";
-    private static readonly string[] ArchiveExtensions=[".7z",".zip",".rar",".tar",".gz",".xz",".bz2",".iso",".001",".zst",".zstd",".tzst",".lz4"];
+    public static string NormalizeArchiveViewMode(string? value)=>string.Equals(value,"grid",StringComparison.OrdinalIgnoreCase)?"grid":"list";
+    public static int NormalizeArchiveGridItemSize(int value)=>Math.Clamp(value,144,320);
+    public static int NormalizeColumns(int value)=>value&(ColumnSize|ColumnPacked|ColumnModified|ColumnCreated|ColumnAccessed|ColumnAttributes|ColumnEncrypted|ColumnComment|ColumnCrc|ColumnMethod|ColumnCharacteristics|ColumnHostOS|ColumnVersion|ColumnVolumeIndex|ColumnOffset|ColumnFolders|ColumnFiles);
+    public bool ShowsColumn(int bit)=>(NormalizeColumns(VisibleColumns)&bit)!=0;
+    public static (int Width,int Height)? FitWindow(int width,int height,int maxWidth,int maxHeight)
+    {
+        if(width<MinWindowWidth||height<MinWindowHeight)return null;
+        return (Math.Min(width,Math.Max(MinWindowWidth,maxWidth)),Math.Min(height,Math.Max(MinWindowHeight,maxHeight)));
+    }
     // Explorer double-click launches the exe with the file path. Right-click open and in-app commands use other launches.
     public static string[]? SmartExtractLaunch(IReadOnlyList<string> args,string? setting,Func<string,bool> exists)
     {
         if(NormalizeDoubleClick(setting)!="smart-extract"||args.Count==0||args[0].StartsWith('-'))return null;
-        var archives=args.Where(path=>ArchiveExtensions.Contains(Path.GetExtension(path),StringComparer.OrdinalIgnoreCase)&&exists(path)).ToArray();
+        var archives=args.Where(path=>ArchiveFormats.MatchesPath(path)&&exists(path)).ToArray();
         return archives.Length==0?null:archives;
     }
     internal bool TryReserveUpdateCheck(DateTime now,bool manual)

@@ -14,6 +14,18 @@ try
 {
     if(Environment.GetEnvironmentVariable("NEW7Z_TEST_ARCHITECTURE") is {Length:>0} requestedArchitecture)
         Assert(RuntimeInformation.ProcessArchitecture.ToString().Equals(requestedArchitecture,StringComparison.OrdinalIgnoreCase),"integration tests run in the requested native process architecture");
+    var feedbackUri=new Uri(ExtractionFeedbackIssue.CreateIssueUri("1.2.3","Windows 11 10.0.26200.1","X64",".tar.gz","CRC 校验失败：sample.zip",unchecked((int)0x80040203)));
+    var feedbackFields=feedbackUri.Query.TrimStart('?').Split('&').Select(part=>part.Split('=',2)).ToDictionary(parts=>parts[0],parts=>Uri.UnescapeDataString(parts[1]));
+    var feedbackBody=feedbackFields["body"];
+    Assert(feedbackUri.Scheme=="https"&&feedbackUri.Host=="github.com"&&feedbackUri.AbsolutePath=="/outsideoftime/new-7z/issues/new","extraction feedback opens the public GitHub issue form");
+    Assert(feedbackFields["title"]=="解压失败：.tar.gz","extraction feedback has a clear issue title");
+    Assert(feedbackBody.Contains("New7z 版本：1.2.3")&&feedbackBody.Contains("Windows 版本/内部版本号：Windows 11 10.0.26200.1")&&feedbackBody.Contains("进程架构：X64"),"extraction feedback includes app, Windows and process versions");
+    Assert(feedbackBody.Contains("压缩包格式：.tar.gz")&&feedbackBody.Contains("HRESULT：0x80040203")&&feedbackBody.Contains("CRC 校验失败：sample.zip"),"extraction feedback includes format and exact error details");
+    Assert(!feedbackBody.Contains("C:\\Users\\")&&!feedbackBody.Contains("password=secret"),"extraction feedback does not add archive paths or passwords");
+    var longFeedbackBody=Uri.UnescapeDataString(new Uri(ExtractionFeedbackIssue.CreateIssueUri("1","Windows","X64","zip",new string('x',800),0)).Query.Split("body=",2)[1]);
+    Assert(longFeedbackBody.Contains(new string('x',512)+"…")&&!longFeedbackBody.Contains(new string('x',513)),"extraction feedback bounds long error messages");
+    var longUnicodeFeedback=ExtractionFeedbackIssue.CreateIssueUri("1.2.3","Windows 11 10.0.26200.1","X64","zip",new string('错',800),0);
+    Assert(longUnicodeFeedback.Length<=6000&&Uri.UnescapeDataString(new Uri(longUnicodeFeedback).Query).Contains("…"),"extraction feedback bounds percent-encoded Unicode issue links");
     if(args.Contains("--stale-only")){await StaleEntryTests.RunAsync(root,checks);Console.WriteLine("PASS stale entry checks: "+checks.Count);return;}
     if(args.Contains("--volumes-only"))
     {
@@ -118,6 +130,22 @@ try
     try{await engine.CreateAsync(Path.Combine(root,"password.tar"),[source],"tar",password:"secret");}
     catch(ArgumentException){tarPasswordRejected=true;}
     Assert(tarPasswordRejected&&!File.Exists(Path.Combine(root,"password.tar")),"TAR rejects passwords without creating output");
+    // 7-Zip Zstandard Edition stores zstd streams inside 7z containers under method id 0x4F71101.
+    var zstdArchive=Path.Combine(AppContext.BaseDirectory,"fixtures","zstd-method.7z");
+    var zstdEntries=await engine.ListAsync(zstdArchive);
+    Assert(zstdEntries.Single(e=>e.Name=="input.txt").Size>0,"7z zstd method lists entries");
+    var zstdEntry=zstdEntries.Single(e=>!e.IsDirectory);
+    Assert(ArchiveEngine.DecodeText(await engine.ReadAsync(zstdArchive,zstdEntry)).Contains("7z-zstd decode test fixture"),"7z zstd method read");
+    var zstdOutput=Path.Combine(root,"zstd-method-extract");var zstdResult=await engine.ExtractAsync(zstdArchive,zstdEntries,zstdOutput);
+    Assert(zstdResult.Extracted==1&&File.ReadAllText(Path.Combine(zstdOutput,"input.txt")).Contains("7z-zstd decode test fixture"),"7z zstd method extract");
+    await engine.TestAsync(zstdArchive);checks.Add("7z zstd method integrity");
+    // Solid BCJ+zstd chain: zstd stays the last coder, BCJ undo runs through the normal filter path.
+    var bcjZstdArchive=Path.Combine(AppContext.BaseDirectory,"fixtures","bcj-zstd.7z");
+    var bcjZstdEntries=await engine.ListAsync(bcjZstdArchive);
+    Assert(bcjZstdEntries.Count(e=>!e.IsDirectory)==2,"7z bcj+zstd solid lists entries");
+    var bcjZstdOutput=Path.Combine(root,"bcj-zstd-extract");var bcjZstdResult=await engine.ExtractAsync(bcjZstdArchive,bcjZstdEntries,bcjZstdOutput);
+    Assert(bcjZstdResult.Extracted==2&&File.ReadAllText(Path.Combine(bcjZstdOutput,"b.txt")).Contains("bcj+zstd chain"),"7z bcj+zstd solid extract");
+    await engine.TestAsync(bcjZstdArchive);checks.Add("7z bcj+zstd solid integrity");
     var methodText=Path.Combine(root,"方法测试.txt");const string methodMarker="compression method";
     await File.WriteAllTextAsync(methodText,string.Concat(Enumerable.Repeat("New7z compression method test line 0123456789\n",5000)),new UTF8Encoding(false));
     foreach(var method in CompressionMethods.SevenZip)

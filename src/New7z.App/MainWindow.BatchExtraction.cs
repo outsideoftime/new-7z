@@ -20,8 +20,7 @@ public sealed partial class MainWindow
         batchSummaryText.Text=T($"最近一批：{results.Length} 个 · 完成 {complete} · 失败 {failed} · 取消 {cancelled}",$"Latest batch: {results.Length} · completed {complete} · failed {failed} · cancelled {cancelled}")+Environment.NewLine+
             string.Join(Environment.NewLine,results.Select(r=>r.Name+" · "+(r.State switch{1=>T("正在处理","Running"),2=>T("已完成","Completed"),3=>T("失败，可在下方重试","Failed; retry below"),4=>T("已取消","Cancelled"),_=>T("等待中","Waiting")})));
     }
-    private static readonly string[] ArchiveExtensions=[".7z",".zip",".rar",".tar",".gz",".xz",".bz2",".iso",".001",".zst",".zstd",".tzst",".lz4"];
-    private static bool IsArchivePath(string path)=>File.Exists(path)&&ArchiveExtensions.Contains(Path.GetExtension(path),StringComparer.OrdinalIgnoreCase);
+    private static bool IsArchivePath(string path)=>File.Exists(path)&&ArchiveFormats.MatchesPath(path);
     private async Task BatchExtractDialogAsync(IReadOnlyList<string>? initial=null)
     {
         try
@@ -30,10 +29,10 @@ public sealed partial class MainWindow
             if(paths==null)
             {
                 var picker=new FileOpenPicker();InitializeWithWindow.Initialize(picker,Hwnd);
-                foreach(var extension in ArchiveExtensions)picker.FileTypeFilter.Add(extension);
+                foreach(var extension in ArchiveFormats.FileExtensions)picker.FileTypeFilter.Add(extension);
                 paths=(await picker.PickMultipleFilesAsync()).Select(file=>file.Path).ToArray();
             }
-            var archives=paths.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var archives=paths.Select(Path.GetFullPath).Select(ArchiveFormats.NormalizeVolumePath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if(archives.Length==0)return;
             if(archives.Length>200)throw new ArgumentException(T("一次最多批量处理 200 个压缩包，请分批选择。","Select up to 200 archives per batch."));
             var panel=Stack(12);
@@ -68,7 +67,7 @@ public sealed partial class MainWindow
             var accepted=QueueJob(T("批量解压 ","Batch extract ")+source,root,async(progress,cancellation)=>
             {
                 result.State=1;if(ReferenceEquals(lastBatchResults,results))RefreshBatchSummary();
-                string? key=null;
+                string? key=FindSavedPassword(source);
                 while(true)
                 {
                     cancellation.ThrowIfCancellationRequested();
@@ -78,14 +77,17 @@ public sealed partial class MainWindow
                         if(items.Any(item=>item.Encrypted)&&string.IsNullOrEmpty(key))throw new ArchivePasswordException();
                         var destination=smart?SmartExtraction.GetDestination(root,named,items):named;
                         await engine.ExtractAsync(source,items,destination,policy,key,progress,cancellation);
+                        RememberPassword(source,key);
                         break;
                     }
                     catch(ArchivePasswordException)
                     {
-                        key=await AskPasswordAsync();if(key==null)throw new OperationCanceledException(cancellation);
+                        var incorrect=key!=null;
+                        if(key!=null){ForgetPassword(source);key=null;}
+                        key=await AskPasswordAsync(source,incorrect,true);if(key==null)throw new OperationCanceledException(cancellation);
                     }
                 }
-            },false,ended:job=>{result.State=job.Succeeded?2:job.Cancelled?4:3;if(ReferenceEquals(lastBatchResults,results))RefreshBatchSummary();});
+            },false,ended:job=>{result.State=job.Succeeded?2:job.Cancelled?4:3;if(ReferenceEquals(lastBatchResults,results))RefreshBatchSummary();},extractionFeedbackArchive:source);
             if(!accepted){for(var pending=index;pending<results.Length;pending++)results[pending].State=4;break;}
             queued=true;
         }

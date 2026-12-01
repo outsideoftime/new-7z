@@ -75,6 +75,7 @@ int wmain(int argc,wchar_t** argv){
   write(L"Commands",2|16);check(visible(command,archive)&&count(command)==2,"archive command filtering");
   check(!visible(command,file),"no relevant file command hides root");
   write(L"Commands",0);check(!visible(command,file)&&!visible(command,archive),"empty command set hides root");
+  write(L"Commands",512);check(!visible(command,file)&&!visible(command,archive)&&count(command)==0,"hash commands are removed from the menu");
   write(L"CommandsVersion",1);write(L"Commands",255);check(visible(command,file)&&count(command)==4,"legacy 255 expands to include TAR");
   write(L"CommandsVersion",2);write(L"Commands",255);check(visible(command,file)&&count(command)==3,"explicit 255 without TAR stays filtered");
   command->Release();command=nullptr;factory->Release();factory=nullptr;FreeLibrary(module);module=nullptr;

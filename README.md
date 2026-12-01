@@ -2,7 +2,7 @@
 
 [![Release](https://img.shields.io/github/v/release/outsideoftime/new-7z?label=release)](https://github.com/outsideoftime/new-7z/releases/latest) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0078D4)](#)
 
-**New7z（新 7z）** 是一款面向 Windows 10 / 11 的开源免费压缩 / 解压软件，使用 WinUI 3 界面和完整的 7-Zip 引擎。支持创建 7z、ZIP、TAR，读取和解压 7z、ZIP、RAR、TAR、GZ、XZ、BZ2、ISO 等常见压缩格式；中文/英文界面、本地离线运行，不需要另行安装 7-Zip 或 .NET 运行库。当前正式版：**1.0.11**，Windows 10 / 11 x64、Windows 11 ARM64 共用同一发行版本。
+**New7z（新 7z）** 是一款面向 Windows 10 / 11 的开源免费压缩 / 解压软件，使用 WinUI 3 界面和完整的 7-Zip 引擎。支持创建 7z、ZIP、TAR，并解压 7-Zip 官方列出的归档与镜像格式：7z、ZIP、XZ、BZIP2、GZIP、TAR、WIM，以及 APFS、ARJ、CAB、CHM、CPIO、DMG、EXT、HFS、ISO、LZH、LZMA、MSI、NSIS、NTFS、QCOW2、RAR、RPM、SquashFS、UDF、UEFI、VDI、VHD/VHDX、VMDK、XAR、Z 等；另支持 Zstandard、LZ4 单文件流。只解包格式不能在 New7z 中创建或修改。中文/英文界面、本地离线运行，不需要另行安装 7-Zip 或 .NET 运行库。当前正式版：**1.0.11**，Windows 10 / 11 x64、Windows 11 ARM64 共用同一发行版本。
 
 [GitHub 下载](https://github.com/outsideoftime/new-7z/releases/latest) · [Gitee 下载](https://gitee.com/wgliangzero/new-7z/releases/tag/v1.0.11) · [操作说明](docs/操作说明.md) · [MIT 许可](LICENSE) · [第三方许可](THIRD-PARTY-NOTICES.md) · [安装与分发说明](docs/安装包发布.md)
 
@@ -31,10 +31,10 @@ Windows 11 ARM64 使用同一 [1.0.11 正式版](https://github.com/outsideoftim
 - 主页支持批量解压，一次最多 200 包，每包独立排队并保留最近一批结果；失败或取消的主窗口任务可按原参数重试。任务中心按引擎字节进度显示速度和预计剩余时间。
 - 资源管理器右键压缩/解压仅打开独立任务小窗口，不显示系统标题栏；成功后可手动或自动关闭，默认手动。
 - 设置中配置右键菜单总开关与八项命令，也可修复菜单注册。
-- 默认注册到 Windows「默认应用」及 7z、ZIP、RAR、TAR、GZ、XZ、BZ2、ISO 的「打开方式」；设置 → 文件关联 → **选择默认应用**，由用户选择默认格式。
+- 默认注册到 Windows「默认应用」及所有已接入格式的「打开方式」；设置 → 文件关联 → **选择默认应用**，由用户选择默认格式。扩展名为 `.exe` 的自解压包不注册为默认关联，仍可从「打开压缩包」手动选择。
 - 应用支持浅色、深色、跟随系统，以及 PNG 图标替换。独立安装版中，7z、ZIP、RAR、TAR、GZ、BZ2、XZ、ISO 的单格式自定义图标会同步到资源管理器，优先于图标主题；恢复默认回到当前主题。对应格式需以 New7z 为默认程序。品牌图标替换仍只影响应用内。
 
-勾选菜单任务后，资源管理器右键会出现 **New7z** 子菜单：Windows 11 在系统具备受信任身份包或现有开发注册条件时使用现代菜单，否则退回兼容菜单；Windows 10 始终使用兼容菜单。两种模式只注册一种，不会重复显示。不会自动开启开发者模式、导入证书、隐藏 Windows 自带压缩菜单或强制覆盖默认应用。
+勾选菜单任务后，资源管理器右键会显示 New7z 命令：Windows 11 在系统具备受信任身份包或现有开发注册条件时使用现代菜单，否则退回兼容菜单；Windows 10 兼容菜单将命令直接放在一级菜单中。两种模式只注册一种，不会重复显示。不会自动开启开发者模式、导入证书、隐藏 Windows 自带压缩菜单或强制覆盖默认应用。
 
 普通未加密 ZIP 的标准/更快模式使用流式 ZIP 编码；体积优先、密码 ZIP 和全部 7z 使用 7-Zip。读取、预览、解压仍使用 7-Zip。详见 [ZIP 性能记录](docs/ZIP性能优化.md)。
 

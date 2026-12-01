@@ -6,6 +6,45 @@ namespace New7z.App;
 
 public sealed partial class MainWindow
 {
+    private void AddPasswordSettings(StackPanel panel)
+    {
+        var section=Stack(12);
+        section.Children.Add(Text(T("压缩包密码只在成功验证后记住，并按当前 Windows 用户加密保存。密码按压缩包完整路径匹配；重命名或移动压缩包后，需要重新输入一次。","Passwords are remembered after successful validation and encrypted for the current Windows user. They are matched by full archive path; after moving or renaming an archive, enter its password once again."),12));
+        section.Children.Add(Text(T("已记住的密码","Remembered passwords"),18,true));
+        var feedback=new InfoBar{IsOpen=false,IsClosable=false};section.Children.Add(feedback);
+        var entriesPanel=Stack(8);section.Children.Add(entriesPanel);
+        void Refresh()
+        {
+            entriesPanel.Children.Clear();feedback.IsOpen=false;
+            IReadOnlyList<SavedArchivePassword> entries;
+            try{entries=PasswordStore.ReadAll();}
+            catch(Exception ex){feedback.Severity=InfoBarSeverity.Error;feedback.Title=T("无法读取密码库","Could not read the password manager");feedback.Message=ex.Message;feedback.IsOpen=true;return;}
+            if(entries.Count==0){entriesPanel.Children.Add(Text(T("还没有保存密码。打开加密压缩包并成功输入密码后，会自动添加到这里。","No passwords are saved yet. Open an encrypted archive and enter its password successfully to add it here."),13));return;}
+            foreach(var entry in entries)
+            {
+                var card=Stack(8);
+                card.Children.Add(Text(entry.FileName,15,true));
+                var location=Text(entry.ArchivePath,12);location.TextWrapping=TextWrapping.Wrap;location.Opacity=0.72;card.Children.Add(location);
+                var value=Text("••••••••",14);value.TextTrimming=TextTrimming.CharacterEllipsis;card.Children.Add(value);
+                var actions=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};
+                var revealed=false;
+                var reveal=Button(T("显示","Show"),(_,_)=>{});
+                reveal.Click+= (sender,_)=>{revealed=!revealed;value.Text=revealed?entry.Password:"••••••••";((Button)sender).Content=revealed?T("隐藏","Hide"):T("显示","Show");};
+                var remove=Button(T("删除","Delete"),async(_,_)=>
+                {
+                    var confirm=Dialog(T("删除已保存密码？","Remove saved password?"),Text(T($"将从密码管理中删除「{entry.FileName}」的密码。此操作不会删除压缩包。",$"Remove the saved password for “{entry.FileName}”. The archive will not be changed.")),T("删除密码","Remove password"));
+                    confirm.DefaultButton=ContentDialogButton.Close;
+                    if(await ShowDialogAsync(confirm)!=ContentDialogResult.Primary)return;
+                    try{PasswordStore.Forget(entry.ArchivePath);Refresh();feedback.Severity=InfoBarSeverity.Success;feedback.Title=T("密码已删除","Password removed");feedback.Message=entry.FileName;feedback.IsOpen=true;}
+                    catch(Exception ex){feedback.Severity=InfoBarSeverity.Error;feedback.Title=T("无法删除密码","Could not remove the password");feedback.Message=ex.Message;feedback.IsOpen=true;}
+                });
+                actions.Children.Add(reveal);actions.Children.Add(remove);card.Children.Add(actions);
+                entriesPanel.Children.Add(Card(card));
+            }
+        }
+        Refresh();panel.Children.Add(Card(section));
+    }
+
     private void AddCompressionSettings(StackPanel panel)
     {
         var formats=new[]{"7z","zip","tar","zst","lz4"};
@@ -42,6 +81,7 @@ public sealed partial class MainWindow
         var section=Stack(14);section.Children.Add(Text(T("资源管理器右键菜单","Explorer context menu"),18,true));
         var enabled=new ToggleSwitch{Header=T("显示 New7z 右键菜单","Show the New7z context menu"),IsOn=saved.MenuEnabled,OnContent=T("显示","Show"),OffContent=T("不显示","Hidden")};section.Children.Add(enabled);
         section.Children.Add(Text(T("选择命令后点击「应用菜单设置」。菜单会根据文件类型自动筛选。","Choose commands, then click Apply. Commands are filtered by file type."),12));
+        section.Children.Add(Text(T("Windows 10 兼容菜单会将命令直接放在右键菜单一级；Windows 11 现代菜单保留 New7z 入口。","The Windows 10 compatibility menu puts commands directly at the top level; Windows 11 keeps the modern New7z entry."),12));
         var commands=Stack(6);section.Children.Add(commands);
         var choices=new List<(ExplorerCommands Flag,CheckBox Box)>();
         foreach(var (flag,label) in new[]{
@@ -62,7 +102,7 @@ public sealed partial class MainWindow
         repair.Click+=async(_,_)=>
         {
             repair.IsEnabled=false;feedback.IsOpen=false;
-            try{await RunIntegrationAsync("Repair");feedback.Severity=InfoBarSeverity.Success;feedback.Title=T("兼容菜单已注册","Menu registration repaired");feedback.Message=T("右键文件或文件夹 → 显示更多选项 → New7z。已通知资源管理器刷新。","Right-click a file or folder → Show more options → New7z. Explorer has been asked to refresh.");}
+            try{await RunIntegrationAsync("Repair");feedback.Severity=InfoBarSeverity.Success;feedback.Title=T("右键菜单注册已修复","Context menu registration repaired");feedback.Message=T("Windows 10 兼容模式会将命令放在一级菜单；Windows 11 现代模式继续使用 New7z 菜单。已通知资源管理器刷新。","Windows 10 compatibility mode places commands at the top level; Windows 11 modern mode keeps the New7z menu. Explorer has been asked to refresh.");}
             catch(Exception ex){feedback.Severity=InfoBarSeverity.Error;feedback.Title=T("无法修复菜单","Cannot repair the menu");feedback.Message=ex.Message;}
             finally{repair.IsEnabled=true;feedback.IsOpen=true;}
         };
@@ -143,5 +183,21 @@ public sealed partial class MainWindow
         };
         panel.Children.Add(Card(system));
         }
+    }
+    private void AddRecentSettings(StackPanel panel)
+    {
+        var section=Stack(12);section.Children.Add(Text(T("最近使用","Recent"),18,true));
+        var showRecent=new ToggleSwitch{Header=T("显示最近使用","Show Recent"),IsOn=settings.ShowRecent,OnContent=T("显示","Show"),OffContent=T("隐藏","Hidden")};section.Children.Add(showRecent);
+        section.Children.Add(Text(T("关闭后主页不再显示最近使用，也不记录新打开的压缩包；已有记录保留，重新打开后恢复显示。","When off, Home hides Recent and new archives are not recorded. Existing entries are kept and shown again when this is turned back on."),12));
+        var feedback=new InfoBar{IsOpen=false,IsClosable=false};section.Children.Add(feedback);
+        showRecent.Toggled+=(_,_)=>
+        {
+            if(settings.ShowRecent==showRecent.IsOn)return;
+            settings.ShowRecent=showRecent.IsOn;settings.Save();
+            feedback.Severity=InfoBarSeverity.Success;feedback.Title=T("最近使用设置已保存","Recent setting saved");
+            feedback.Message=settings.ShowRecent?T("主页会显示最近使用，并记录新打开的压缩包。","Home shows Recent and records newly opened archives."):T("主页不再显示最近使用，也不再记录新打开的压缩包。","Home hides Recent and no longer records newly opened archives.");
+            feedback.IsOpen=true;
+        };
+        panel.Children.Add(Card(section));
     }
 }

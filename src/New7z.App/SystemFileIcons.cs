@@ -31,15 +31,33 @@ internal static class SystemFileIcons
     {
         try
         {
-            var pixels=await Task.Run(()=>ExtractPixels(extension,isDirectory));
-            if(pixels==null)return null;
-            var buffer=CryptographicBuffer.CreateFromByteArray(pixels);
-            using var bitmap=SoftwareBitmap.CreateCopyFromBuffer(buffer,BitmapPixelFormat.Bgra8,IconSize,IconSize,BitmapAlphaMode.Premultiplied);
-            var source=new SoftwareBitmapSource();
-            await source.SetBitmapAsync(bitmap);
-            return source;
+            // The shell can return no icon for some file types on the first calls after
+            // process start while association handlers warm up; retry briefly before
+            // falling back to the bundled file-type icon.
+            for(var attempt=0;attempt<3;attempt++)
+            {
+                var pixels=await Task.Run(()=>ExtractPixels(extension,isDirectory));
+                if(pixels==null)
+                {
+                    if(attempt<2)await Task.Delay(250);
+                    continue;
+                }
+                var buffer=CryptographicBuffer.CreateFromByteArray(pixels);
+                using var bitmap=SoftwareBitmap.CreateCopyFromBuffer(buffer,BitmapPixelFormat.Bgra8,IconSize,IconSize,BitmapAlphaMode.Premultiplied);
+                var source=new SoftwareBitmapSource();
+                await source.SetBitmapAsync(bitmap);
+                return source;
+            }
+            Trace(extension+" no icon after retries");
+            return null;
         }
-        catch{return null;}
+        catch(Exception ex){Trace(extension+" load: "+ex);return null;}
+    }
+    // Opt-in diagnostics: set NEW7Z_ICON_DEBUG=1 to record why a system icon was skipped.
+    private static void Trace(string message)
+    {
+        if(Environment.GetEnvironmentVariable("NEW7Z_ICON_DEBUG")!="1")return;
+        try{System.IO.File.AppendAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(),"new7z-icon-debug.log"),DateTimeOffset.Now.ToString("o")+" "+message+Environment.NewLine);}catch{}
     }
 
     private static byte[]? ExtractPixels(string extension,bool isDirectory)

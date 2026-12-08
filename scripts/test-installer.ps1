@@ -160,7 +160,8 @@ try{
  if(!$appProcess.WaitForExit(45000)){throw 'Published UI diagnostic timed out.'}
  Check ($appProcess.ExitCode -eq 0 -and (Test-Path $reportPath)) 'installed app starts with bundled runtime and no SDK on PATH'
  $appProcess=$null;$report=Get-Content $reportPath -Raw | ConvertFrom-Json
- Check ($report.Result -eq 'PASS' -and $report.ArchiveBinding -and $report.Text -and $report.Image) 'trimmed settings, XAML bindings, text and image preview'
+ if($report.Result -ne 'PASS'){throw ('Published UI diagnostics failed: '+$report.Error)}
+ Check ($report.ArchiveBinding -and $report.Text -and $report.Image) 'trimmed settings, XAML bindings, text and image preview'
  # --verify-ui deliberately skips normal startup side effects. Start the app normally
  # before checking language persistence; a clean runner has no pre-existing preference.
  $normalStart=[Diagnostics.ProcessStartInfo]::new("$runtime/New7z.App.exe")

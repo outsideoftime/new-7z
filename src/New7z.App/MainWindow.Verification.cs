@@ -319,7 +319,8 @@ public sealed partial class MainWindow
             if(archivePropertiesPanel?.ActualWidth!=200||archivePropertiesPanel.BorderThickness.Left!=1)throw new IOException("The archive sidebar or divider did not render.");
             var windowSize=AppWindow.Size;var scale=Root.XamlRoot.RasterizationScale;
             AppWindow.Resize(new Windows.Graphics.SizeInt32((int)(900*scale),(int)(680*scale)));
-            await Task.Delay(250);Root.UpdateLayout();
+            await Task.Delay(250);
+            for(var wait=0;wait<100;wait++){Root.UpdateLayout();if(archiveTableScroll!.ScrollableWidth>0.5||archivePropertiesPanel?.Visibility!=Visibility.Visible)break;await Task.Delay(50);}
             Button? ArchiveButton(string label)
             {
                 Button? found=null;
@@ -341,7 +342,9 @@ public sealed partial class MainWindow
             report["NarrowCommands"]="primary and secondary commands stay inside the content area at 900 DIP";
             if(archivePropertiesPanel.ActualWidth!=200||archivePropertiesPanel.Visibility!=Visibility.Visible||archiveTableScroll!.ViewportWidth<=0||archiveTableScroll.ScrollableWidth<=0)throw new IOException("Narrow layout hid the archive sidebar or lost horizontal table scrolling.");
             AppWindow.Resize(windowSize);
-            await Task.Delay(250);Root.UpdateLayout();
+            // Resizing is asynchronous; wait for the table to settle instead of assuming
+            // the layout updates within a fixed delay on slower machines.
+            for(var wait=0;wait<100;wait++){await Task.Delay(50);Root.UpdateLayout();if(archiveTableScroll!.ScrollableWidth<=0.5)break;}
             if(archiveTableScroll!.ScrollableWidth>0.5)throw new IOException("The archive table scrolls horizontally at the default window size.");
             report["DefaultWidthTable"]="the archive table fits the default window without a horizontal scrollbar";
             report["ArchiveView"]="sort preserves selection; folder navigation preserves ListView; empty search; decoded file type icons";

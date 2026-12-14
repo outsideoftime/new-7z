@@ -6,7 +6,7 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <MSBuildEnableWorkloadResolver>false</MSBuildEnableWorkloadResolver>
     <Deterministic>true</Deterministic>
-    <Version>1.0.16</Version>
+    <Version>1.0.17</Version>
     <Authors>New7z</Authors>
     <Copyright>Copyright (c) 2026 Seven</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

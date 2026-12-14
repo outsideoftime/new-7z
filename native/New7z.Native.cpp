@@ -4,11 +4,14 @@
 #include <oleauto.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 #include <urlmon.h>
 #include <string>
 #include <vector>
 #include <algorithm>
 #include <atomic>
+#include <climits>
+#include <memory>
 #include <mutex>
 #include <unordered_map>
 #include "../7zSdk/Source/CPP/Common/MyInitGuid.h"
@@ -460,6 +463,45 @@ public:
 };
 API int __cdecl NzInitialize(const wchar_t* path){std::lock_guard<std::mutex> lock(initMutex);if(engine)return S_OK;engine=LoadLibraryExW(path,nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);if(!engine)return HRESULT_FROM_WIN32(GetLastError());createObject=reinterpret_cast<Creator>(GetProcAddress(engine,"CreateObject"));getHandlerProp=reinterpret_cast<HandlerProp>(GetProcAddress(engine,"GetHandlerProperty2"));return createObject&&getHandlerProp?S_OK:E_FAIL;}
 API void __cdecl NzFree(void* ptr){CoTaskMemFree(ptr);}
+API HRESULT __cdecl NzPickFolders(HWND owner,const wchar_t* title,wchar_t** output,int* length) noexcept{
+  *output=nullptr;
+  *length=0;
+  try{
+    Ptr<IFileOpenDialog> dialog;
+    HRESULT hr=CoCreateInstance(__uuidof(FileOpenDialog),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(dialog.out()));
+    if(FAILED(hr))return hr;
+    FILEOPENDIALOGOPTIONS options{};
+    if(FAILED(hr=dialog->GetOptions(&options)))return hr;
+    if(FAILED(hr=dialog->SetOptions(options|FOS_PICKFOLDERS|FOS_ALLOWMULTISELECT|FOS_FORCEFILESYSTEM)))return hr;
+    if(FAILED(hr=dialog->SetTitle(title)))return hr;
+    if(FAILED(hr=dialog->Show(owner)))return hr;
+
+    Ptr<IShellItemArray> items;
+    if(FAILED(hr=dialog->GetResults(items.out())))return hr;
+    DWORD count=0;
+    if(FAILED(hr=items->GetCount(&count)))return hr;
+    std::wstring paths;
+    for(DWORD i=0;i<count;++i){
+      Ptr<IShellItem> item;
+      if(FAILED(hr=items->GetItemAt(i,item.out())))return hr;
+      PWSTR name=nullptr;
+      hr=item->GetDisplayName(SIGDN_FILESYSPATH,&name);
+      std::unique_ptr<wchar_t,decltype(&CoTaskMemFree)> path(name,CoTaskMemFree);
+      if(FAILED(hr))return hr;
+      paths.append(path.get());
+      paths.push_back(L'\0');
+    }
+    if(paths.empty())return S_OK;
+    if(paths.size()>INT_MAX)return E_OUTOFMEMORY;
+    const auto bytes=paths.size()*sizeof(wchar_t);
+    auto buffer=static_cast<wchar_t*>(CoTaskMemAlloc(bytes));
+    if(!buffer)return E_OUTOFMEMORY;
+    memcpy(buffer,paths.data(),bytes);
+    *output=buffer;
+    *length=static_cast<int>(paths.size());
+    return S_OK;
+  }catch(...){return E_OUTOFMEMORY;}
+}
 API void __cdecl NzGetDragDiagnostics(wchar_t** output){*output=nullptr;size_t bytes=(dragDiagnostics.size()+1)*sizeof(wchar_t);*output=static_cast<wchar_t*>(CoTaskMemAlloc(bytes));if(*output)memcpy(*output,dragDiagnostics.c_str(),bytes);}
 API int __cdecl NzCreateArchiveDragData(IUnknown* package,HWND owner,const wchar_t* archive,const wchar_t* password,const UInt32* indices,const wchar_t* const* outputPaths,UInt32 count,const wchar_t* const* roots,UInt32 rootCount,const wchar_t* temp,const wchar_t* preparationTitle,DragDataObject** session){
   if(!session)return E_POINTER;*session=nullptr;

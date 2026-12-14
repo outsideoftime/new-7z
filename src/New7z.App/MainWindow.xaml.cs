@@ -176,7 +176,7 @@ public sealed partial class MainWindow:Window
     private void ShowContent(UIElement content)
     {
         searchTimer?.Stop();
-        taskRefreshTimer?.Stop();taskRefreshTimer=null;sharedTaskHost=null;tasksEmptyCard=null;clearTaskHistoryButton=null;sharedHasEnded=false;
+        taskRefreshTimer?.Stop();taskRefreshTimer=null;sharedTaskHost=null;tasksEmptyCard=null;clearTaskHistoryButton=null;batchSummaryText=null;sharedHasEnded=false;
         sharedTaskViews.Clear();
         foreach(var (job,handler) in taskSubscriptions)job.Updated-=handler;
         taskSubscriptions.Clear();ContentHost.Children.Clear();ContentHost.Children.Add(content);
@@ -194,10 +194,9 @@ public sealed partial class MainWindow:Window
     }
     private void SelectPage(string name)
     {
-        if(page!=name)settingsCategory=null;
         var item=name=="settings"?Navigation.SettingsItem:Navigation.MenuItems.Cast<NavigationViewItem>().First(i=>i.Tag?.ToString()==name);
-        if(ReferenceEquals(Navigation.SelectedItem,item)){page=name;RenderPage();}
-        else Navigation.SelectedItem=item;
+        if(!ReferenceEquals(Navigation.SelectedItem,item))Navigation.SelectedItem=item;
+        NavigateTo(name);
     }
     private void PaneChanged(NavigationView sender,object args)
     {
@@ -207,7 +206,16 @@ public sealed partial class MainWindow:Window
     private void NavigationChanged(NavigationView sender,NavigationViewSelectionChangedEventArgs args)
     {
         if(!initialized)return;
-        var next=args.IsSettingsSelected?"settings":(args.SelectedItem as NavigationViewItem)?.Tag?.ToString()??"home";
+        var selectedItem=args.SelectedItem;
+        var next=args.IsSettingsSelected?"settings":(selectedItem as NavigationViewItem)?.Tag?.ToString()??"home";
+        // Let WinUI finish the sidebar selection before removing the current page's controls.
+        DispatcherQueue.TryEnqueue(()=>
+        {
+            if(next!=page&&ReferenceEquals(sender.SelectedItem,selectedItem))NavigateTo(next);
+        });
+    }
+    private void NavigateTo(string next)
+    {
         if(next!=page)settingsCategory=null;
         page=next;RenderPage();
     }
@@ -216,7 +224,7 @@ public sealed partial class MainWindow:Window
     {
         var version=++homeVersion;
         var content=Stack(24);content.Children.Add(Text(T("主页","Home"),28,true));content.Children.Add(Text(T("打开压缩包，或将文件打包分享。","Open an archive, or pack files to share.")));
-        var actions=new StackPanel{Orientation=Orientation.Horizontal,Spacing=10};actions.Children.Add(Button(T("打开压缩包","Open archive"),async(_,_)=>{var f=await PickArchiveAsync();if(f!=null)await OpenArchiveAsync(f);}));actions.Children.Add(Button(T("新建压缩","New archive"),async(_,_)=>await CreateDialogAsync(),true));actions.Children.Add(Button(T("批量解压","Batch extract"),async(_,_)=>await BatchExtractDialogAsync()));content.Children.Add(actions);
+        var actions=new StackPanel{Orientation=Orientation.Horizontal,Spacing=10};actions.Children.Add(Button(T("打开压缩包","Open archive"),async(_,_)=>{var f=await PickArchiveAsync();if(f!=null)await OpenArchiveAsync(f);}));actions.Children.Add(Button(T("新建压缩","New archive"),async(_,_)=>await CreateDialogAsync(),true));actions.Children.Add(Button(T("批量压缩","Batch compress"),async(_,_)=>await BatchCompressDialogAsync()));actions.Children.Add(Button(T("批量解压","Batch extract"),async(_,_)=>await BatchExtractDialogAsync()));content.Children.Add(actions);
         var drop=Stack(10);drop.Children.Add(Text(T("把文件或文件夹拖到窗口","Drop files or folders here"),22,true));var pick=new StackPanel{Orientation=Orientation.Horizontal,Spacing=10};pick.Children.Add(Button(T("选择文件","Choose files"),async(_,_)=>{var paths=await PickFilesAsync();if(paths.Count>0)await CreateDialogAsync(paths);}));pick.Children.Add(Button(T("选择文件夹","Choose folder"),async(_,_)=>{var path=await PickFolderAsync();if(path!=null)await CreateDialogAsync([path]);}));drop.Children.Add(pick);content.Children.Add(Card(drop));
         if(settings.ShowRecent)
         {
@@ -941,8 +949,8 @@ public sealed partial class MainWindow:Window
         ToolTipService.SetToolTip(clearHistory,T("移除失败和取消的任务，保留正在运行或等待的任务","Remove failed and cancelled tasks; running and queued tasks are kept"));
         Grid.SetColumn(clearHistory,1);header.Children.Add(clearHistory);
         content.Children.Add(header);content.Children.Add(Text(T("任务在后台排队运行，切换页面不会中断。","Tasks run in the background; switching pages does not interrupt them.")));
-        batchSummaryText=null;
-        if(lastBatchResults!=null){batchSummaryText=Text("",12);content.Children.Add(Card(new ScrollViewer{Content=batchSummaryText,MaxHeight=180}));RefreshBatchSummary();}
+        var summary=lastBatchResults!=null?Text("",12):null;
+        if(summary!=null)content.Children.Add(Card(new ScrollViewer{Content=summary,MaxHeight=180}));
         var emptyCard=Card(Text(T("当前没有任务。新建压缩或解压后，可在这里查看进度；成功完成的任务会自动移除。","No current tasks. Create or extract an archive to see progress here; successful tasks are removed automatically.")));
         emptyCard.Visibility=jobs.Count==0?Visibility.Visible:Visibility.Collapsed;content.Children.Add(emptyCard);
         var views=new List<(ArchiveJob Job,Action<ArchiveJob> Handler)>();
@@ -973,6 +981,7 @@ public sealed partial class MainWindow:Window
         }
         var sharedHost=Stack(12);content.Children.Add(sharedHost);
         ShowContent(new ScrollViewer{Content=content});
+        batchSummaryText=summary;RefreshBatchSummary();
         sharedTaskHost=sharedHost;tasksEmptyCard=emptyCard;clearTaskHistoryButton=clearHistory;UpdateTaskClearState();
         foreach(var view in views){view.Job.Updated+=view.Handler;taskSubscriptions.Add(view);}
         RefreshSharedTaskCards();taskRefreshTimer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};taskRefreshTimer.Tick+=(_,_)=>RefreshSharedTaskCards();taskRefreshTimer.Start();

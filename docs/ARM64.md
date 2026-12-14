@@ -2,6 +2,10 @@
 
 目标系统：Windows 11 ARM64。主程序、独立引擎进程、7-Zip 引擎、原生桥接、Explorer 扩展及 Shell 启动器均采用 ARM64，.NET 与 WinUI 运行库随包提供。ARM64 安装器拒绝 x64 系统；当前不提供 Windows 10 ARM64 安装包。
 
+## 1.0.16 ARM64 与 x64 同版发布
+
+`v1.0.16` 在原生 `windows-11-arm` runner 上构建了 Windows 11 ARM64 安装包 `New7z-1.0.16-arm64-Setup.exe`（30,175,721 字节，SHA256 `BA4DC62EA481B391A10D0D86F8B7306B02A1585A8330BE57ADA4395EF08C69FA`，BuildId `e710a8a61a04`，载荷 295 个文件），与 x64、Windows 10 x64 安装器同在同一个 `v1.0.16` 发行版本中发布。`SHA256SUMS.txt` 合并三个安装器，`release-manifest.json` 记录 x64 载荷，`release-manifest-arm64.json` 记录 ARM64 载荷。产物来自 [Actions 49188516367](https://github.com/outsideoftime/new-7z/actions/runs/49188516367) 的提交 `18868d4`；ARM64 任务通过归档引擎、原生拖放、菜单偏好以及原生安装、发布 UI、升级与卸载检查（301 项）。安装包未签名，具体 ARM64 设备上的手动 Explorer 点击、高 DPI、多屏与触屏仍需用户反馈。
+
 ## 1.0.15 补发 ARM64
 
 `v1.0.15` 补上了 Windows 11 ARM64 安装包 `New7z-1.0.15-arm64-Setup.exe`（30,172,178 字节，SHA256 `B312AAD9CBB6007B4B9DB8CE4E9F45E3308C5938C6574D795032FEB12B4A7435`，BuildId `5b7c3a59a7c9`），与 x64 安装器同在 [GitHub 1.0.15](https://github.com/outsideoftime/new-7z/releases/tag/v1.0.15) 与 [Gitee 1.0.15](https://gitee.com/wgliangzero/new-7z/releases/tag/v1.0.15) 中发布。`SHA256SUMS.txt` 合并三个安装器，`release-manifest.json` 记录 x64 载荷，`release-manifest-arm64.json` 记录 ARM64 载荷。产物来自 [Actions 48013415867](https://github.com/outsideoftime/new-7z/actions/runs/48013415867)，该提交与 `v1.0.15` 标签相比只改了验证脚本，生产源码一致。安装包未签名，具体 ARM64 设备上的手动 Explorer 点击、高 DPI、多屏与触屏仍需用户反馈。

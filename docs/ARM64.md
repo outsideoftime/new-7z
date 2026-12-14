@@ -4,7 +4,7 @@
 
 ## 1.0.17 ARM64 与 x64 同版发布
 
-`v1.0.17` 在原生 `windows-11-arm` runner 上构建了 Windows 11 ARM64 安装包 `New7z-1.0.17-arm64-Setup.exe`（30,190,408 字节，SHA256 `17AB996D2B7EA9C7A00A970C2D29F2A56635BA598862508D83FE067419D49EB6`，BuildId `409b935ec11c`，载荷 295 个文件），与 x64、Windows 10 x64 安装器同在同一个 `v1.0.17` 发行版本中发布。`SHA256SUMS.txt` 合并三个安装器，`release-manifest.json` 记录 x64 载荷，`release-manifest-arm64.json` 记录 ARM64 载荷。产物来自 [Actions 49218464534](https://github.com/outsideoftime/new-7z/actions/runs/49218464534) 的提交 `a751bc6`；ARM64 任务通过归档引擎、原生拖放、菜单偏好以及原生安装、发布 UI、升级与卸载检查（301 项）。安装包未签名，具体 ARM64 设备上的手动 Explorer 点击、高 DPI、多屏与触屏仍需用户反馈。
+`v1.0.17` 在原生 `windows-11-arm` runner 上构建了 Windows 11 ARM64 安装包 `New7z-1.0.17-arm64-Setup.exe`（30,190,408 字节，SHA256 `17AB996D2B7EA9C7A00A970C2D29F2A56635BA598862508D83FE067419D49EB6`，BuildId `409b935ec11c`，载荷 295 个文件），与 x64、Windows 10 x64 安装器为同一版本，待测试通过后一起发布。`SHA256SUMS.txt` 合并三个安装器，`release-manifest.json` 记录 x64 载荷，`release-manifest-arm64.json` 记录 ARM64 载荷。产物来自 [Actions 49218464534](https://github.com/outsideoftime/new-7z/actions/runs/49218464534) 的提交 `a751bc6`；ARM64 任务通过归档引擎、原生拖放、菜单偏好以及原生安装、发布 UI、升级与卸载检查（301 项）。安装包未签名，具体 ARM64 设备上的手动 Explorer 点击、高 DPI、多屏与触屏仍需用户反馈。
 
 ## 1.0.16 ARM64 与 x64 同版发布
 

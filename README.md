@@ -2,9 +2,9 @@
 
 [![Release](https://img.shields.io/github/v/release/outsideoftime/new-7z?label=release)](https://github.com/outsideoftime/new-7z/releases/latest) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0078D4)](#)
 
-**New7z（新 7z）** 是一款面向 Windows 10 / 11 的开源免费压缩 / 解压软件，使用 WinUI 3 界面和完整的 7-Zip 引擎。支持创建 7z、ZIP、TAR，并解压 7-Zip 官方列出的归档与镜像格式：7z、ZIP、XZ、BZIP2、GZIP、TAR、WIM，以及 APFS、ARJ、CAB、CHM、CPIO、DMG、EXT、HFS、ISO、LZH、LZMA、MSI、NSIS、NTFS、QCOW2、RAR、RPM、SquashFS、UDF、UEFI、VDI、VHD/VHDX、VMDK、XAR、Z 等；另支持 Zstandard、LZ4 单文件流。只解包格式不能在 New7z 中创建或修改。中文/英文界面、本地离线运行，不需要另行安装 7-Zip 或 .NET 运行库。当前正式版：**1.0.11**，Windows 10 / 11 x64、Windows 11 ARM64 共用同一发行版本。
+**New7z（新 7z）** 是一款面向 Windows 10 / 11 的开源免费压缩 / 解压软件，使用 WinUI 3 界面和完整的 7-Zip 引擎。支持创建 7z、ZIP、TAR，并解压 7-Zip 官方列出的归档与镜像格式：7z、ZIP、XZ、BZIP2、GZIP、TAR、WIM，以及 APFS、ARJ、CAB、CHM、CPIO、DMG、EXT、HFS、ISO、LZH、LZMA、MSI、NSIS、NTFS、QCOW2、RAR、RPM、SquashFS、UDF、UEFI、VDI、VHD/VHDX、VMDK、XAR、Z 等；另支持 Zstandard、LZ4 单文件流。只解包格式不能在 New7z 中创建或修改。中文/英文界面、本地离线运行，不需要另行安装 7-Zip 或 .NET 运行库。当前正式版：**1.0.16**，Windows 10 / 11 x64；Windows 11 ARM64 使用上一正式版 1.0.15 的 ARM64 安装包。
 
-[GitHub 下载](https://github.com/outsideoftime/new-7z/releases/latest) · [Gitee 下载](https://gitee.com/wgliangzero/new-7z/releases/tag/v1.0.11) · [操作说明](docs/操作说明.md) · [MIT 许可](LICENSE) · [第三方许可](THIRD-PARTY-NOTICES.md) · [安装与分发说明](docs/安装包发布.md)
+[GitHub 下载](https://github.com/outsideoftime/new-7z/releases/latest) · [Gitee 下载](https://gitee.com/wgliangzero/new-7z/releases/tag/v1.0.16) · [操作说明](docs/操作说明.md) · [MIT 许可](LICENSE) · [第三方许可](THIRD-PARTY-NOTICES.md) · [安装与分发说明](docs/安装包发布.md)
 
 ## 界面
 

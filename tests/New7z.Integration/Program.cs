@@ -26,6 +26,29 @@ try
     Assert(longFeedbackBody.Contains(new string('x',512)+"…")&&!longFeedbackBody.Contains(new string('x',513)),"extraction feedback bounds long error messages");
     var longUnicodeFeedback=ExtractionFeedbackIssue.CreateIssueUri("1.2.3","Windows 11 10.0.26200.1","X64","zip",new string('错',800),0);
     Assert(longUnicodeFeedback.Length<=6000&&Uri.UnescapeDataString(new Uri(longUnicodeFeedback).Query).Contains("…"),"extraction feedback bounds percent-encoded Unicode issue links");
+    if(args.Contains("--compression-memory-only"))
+    {
+        // A single 512 MiB input reproduced allocation failures in this worker.
+        var input=Path.Combine(root,"compression-memory.bin");
+        var random=new Random(1729);
+        var block=new byte[1024*1024];
+        await using(var data=File.Create(input))
+        {
+            for(var i=0;i<512;i++){random.NextBytes(block);await data.WriteAsync(block);}
+        }
+        var archiveEngine=new ArchiveEngine();
+        foreach(var (level,method) in new (int,string?)[]{(5,"LZMA2"),(9,null)})
+        {
+            var archive=Path.Combine(root,$"memory-{level}.7z");
+            var watch=System.Diagnostics.Stopwatch.StartNew();
+            await archiveEngine.CreateAsync(archive,[input],"7z",level,method:method);
+            await archiveEngine.TestAsync(archive);
+            var entry=(await archiveEngine.ListAsync(archive)).Single();
+            Assert(entry.Size==(ulong)new FileInfo(input).Length,$"bounded 7z level {level} preserves input length");
+            Console.WriteLine($"PASS bounded 7z level {level}: archive integrity OK ({watch.Elapsed.TotalSeconds:F1}s)");
+        }
+        return;
+    }
     if(args.Contains("--stale-only")){await StaleEntryTests.RunAsync(root,checks);Console.WriteLine("PASS stale entry checks: "+checks.Count);return;}
     if(args.Contains("--volumes-only"))
     {

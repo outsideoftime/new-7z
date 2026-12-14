@@ -149,6 +149,11 @@ internal sealed class NativeArchiveEngine
                 // The ZIP handler selects Store from level 0; its "m=Copy" path is not accepted.
                 var nativeLevel=format=="zip"&&method=="Copy"?0:level;
                 var nativeMethod=format=="zip"&&method=="Copy"?null:method;
+                // The worker has a 2 GiB commit limit. LZMA2's automatic block
+                // parallelism can exceed it even at the normal preset. Use one
+                // encoder's threads and bound high presets' dictionary size.
+                if(format=="7z"&&level>0&&(nativeMethod is null or "LZMA2" or "LZMA"))
+                    nativeMethod=$"{nativeMethod??CompressionMethods.Default(format)}{(level>=6?":d=64m":"")}:mt=2";
                 var callback=Callback(cancellation,progress);Check(NativeMethods.NzCreate(temp,format=="zip"?1:format=="tar"?2:0,nativeLevel,nativeMethod,password,encryptNames?1:0,paths.ToArray(),names.ToArray(),(uint)paths.Count,callback,IntPtr.Zero,(ulong)volumeSize),cancellation);GC.KeepAlive(callback);
             }
             cancellation.ThrowIfCancellationRequested();

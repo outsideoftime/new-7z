@@ -16,6 +16,7 @@ public sealed class UserSettings
     public string DefaultZipMethod {get;set;}="Deflate";
     public Dictionary<string,string> FormatIcons {get;set;}=[];
     public string DoubleClickAction {get;set;}="open";
+    public bool OpenArchiveEntryWithSystemAppOnDoubleClick {get;set;}
     public bool ShowRecent {get;set;}=true;
     public int VisibleColumns {get;set;}=ColumnSize|ColumnPacked|ColumnModified;
     public string ArchiveViewMode {get;set;}="list";
@@ -103,7 +104,8 @@ public sealed class UserSettings
     {
         Theme=value.Theme;Language=value.Language;IconPath=value.IconPath;UseSystemArchiveEntryIcons=value.UseSystemArchiveEntryIcons;FormatIconTheme=value.FormatIconTheme;
         DefaultFormat=value.DefaultFormat;Default7zMethod=value.Default7zMethod;DefaultZipMethod=value.DefaultZipMethod;
-        DoubleClickAction=value.DoubleClickAction;VisibleColumns=value.VisibleColumns;ArchiveViewMode=value.ArchiveViewMode;ArchiveGridItemSize=value.ArchiveGridItemSize;ShowRecent=value.ShowRecent;
+        DoubleClickAction=value.DoubleClickAction;OpenArchiveEntryWithSystemAppOnDoubleClick=value.OpenArchiveEntryWithSystemAppOnDoubleClick;
+        VisibleColumns=value.VisibleColumns;ArchiveViewMode=value.ArchiveViewMode;ArchiveGridItemSize=value.ArchiveGridItemSize;ShowRecent=value.ShowRecent;
         WindowWidth=value.WindowWidth;WindowHeight=value.WindowHeight;WindowMaximized=value.WindowMaximized;PaneExpanded=value.PaneExpanded;
         FormatIcons=value.FormatIcons;Recent=value.Recent;AutoCheckUpdates=value.AutoCheckUpdates;
         UpdateCheckIntervalMinutes=value.UpdateCheckIntervalMinutes;LastUpdateCheckUtc=value.LastUpdateCheckUtc;

@@ -5,6 +5,7 @@ using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -54,11 +55,13 @@ public sealed partial class MainWindow:Window
     private static readonly string[] ThemeCodes=["system","light","dark"];
     private static readonly string[] LanguageCodes=["system","zh","en"];
     private static readonly string[] FormatNames=["7z","zip","rar","tar","gz","bz2","xz","iso"];
+    private static readonly string EngineVersionLabel=ReadEngineVersionLabel();
     public MainWindow(string? startupArchive=null,UserSettings? startupSettings=null)
     {
         settings=startupSettings??UserSettings.Load();
         Loc.Language=Loc.Resolve(settings.Language);
         InitializeComponent();Title="New7z";ExtendsContentIntoTitleBar=true;SetTitleBar(TitleBar);
+        EngineVersionText.Text=EngineVersionLabel;
         PlaceInitialWindow();Navigation.IsPaneOpen=settings.PaneExpanded;
         AppWindow.Closing+=OnClosing;
         initialized=true;Root.ActualThemeChanged+=(_,_)=>WindowAppearance.ApplyCaptionButtons(AppWindow,Root.ActualTheme);
@@ -128,6 +131,17 @@ public sealed partial class MainWindow:Window
         }
         catch{}
     }
+    private static string ReadEngineVersionLabel()
+    {
+        try
+        {
+            var version=FileVersionInfo.GetVersionInfo(System.IO.Path.Combine(AppContext.BaseDirectory,"7z.dll")).ProductVersion;
+            if(!string.IsNullOrWhiteSpace(version))return "7-Zip "+version;
+        }
+        catch(IOException){}
+        catch(UnauthorizedAccessException){}
+        return "7-Zip";
+    }
     private void ApplyLanguage()
     {
         Loc.Language=Loc.Resolve(settings.Language);
@@ -140,7 +154,9 @@ public sealed partial class MainWindow:Window
                 _=>item.Content
             };
         if(Navigation.SettingsItem is NavigationViewItem settingsItem)settingsItem.Content=T("设置","Settings");
-        StatusText.Text=T("就绪 · 本地 7-Zip 26.05 引擎","Ready · local 7-Zip 26.05 engine");
+        var closeLabel=T("关闭提示","Dismiss notification");
+        AutomationProperties.SetName(DismissNotification,closeLabel);
+        ToolTipService.SetToolTip(DismissNotification,closeLabel);
     }
     private void SaveExplorerLanguage()=>ExplorerPreferencesStore.SetLanguage(Loc.Language);
     private string FormatIconPath(string name)
@@ -183,9 +199,32 @@ public sealed partial class MainWindow:Window
     }
     private void Notify(string text,InfoBarSeverity severity=InfoBarSeverity.Informational,string? actionLabel=null,Action? action=null)
     {
-        Message.Message=text;Message.Severity=severity;Message.ActionButton=null;
-        if(actionLabel!=null&&action!=null){var button=new Button{Content=actionLabel};button.Click+=(_,_)=>action();Message.ActionButton=button;}
-        Message.IsOpen=true;
+        var message=severity switch
+        {
+            InfoBarSeverity.Error=>T("错误 · ","Error · ")+text,
+            InfoBarSeverity.Warning=>T("警告 · ","Warning · ")+text,
+            _=>text
+        };
+        NotificationText.Text=message;
+        var detail=Text(message,11);detail.MaxWidth=480;
+        ToolTipService.SetToolTip(NotificationText,detail);
+        NotificationAction.Content=null;
+        if(actionLabel!=null&&action!=null)
+        {
+            var button=new HyperlinkButton{Content=actionLabel,FontSize=11,MinHeight=0,Padding=new Thickness(2,0,2,0)};
+            button.Click+=(_,_)=>action();
+            NotificationAction.Content=button;
+        }
+        StatusText.Visibility=Visibility.Collapsed;
+        Notification.Visibility=Visibility.Visible;
+        FrameworkElementAutomationPeer.CreatePeerForElement(NotificationText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
+    private void DismissNotification_Click(object sender,RoutedEventArgs args)=>ClearNotification();
+    private void ClearNotification()
+    {
+        Notification.Visibility=Visibility.Collapsed;
+        NotificationAction.Content=null;
+        StatusText.Visibility=Visibility.Visible;
     }
     private void OpenDefaultAppsSettings()
     {
@@ -320,7 +359,7 @@ public sealed partial class MainWindow:Window
         path=ArchiveFormats.NormalizeVolumePath(path);
         archiveMetadataCancellation?.Cancel();archiveMetadataCancellation=null;++archiveMetadataReadVersion;loadedArchiveMetadataMask=0;
         openCancellation?.Cancel();var version=++openVersion;var tokenSource=new CancellationTokenSource();openCancellation=tokenSource;var token=tokenSource.Token;
-        StatusText.Text=T("正在读取压缩包…","Reading archive…");Message.IsOpen=false;string? key=FindSavedPassword(path);
+        StatusText.Text=T("正在读取压缩包…","Reading archive…");ClearNotification();string? key=FindSavedPassword(path);
         try
         {
             var metadataMask=ArchiveMetadataMask();IReadOnlyList<ArchiveEntry> list;
@@ -332,7 +371,7 @@ public sealed partial class MainWindow:Window
             SelectPage("archive");Title=System.IO.Path.GetFileName(archive)+" · New7z";
         }
         catch(OperationCanceledException){}catch(Exception ex){if(version==openVersion)Notify(ex.Message,InfoBarSeverity.Error);}
-        finally{if(version==openVersion)StatusText.Text=T("就绪 · 本地 7-Zip 26.05 引擎","Ready · local 7-Zip 26.05 engine");tokenSource.Dispose();if(ReferenceEquals(openCancellation,tokenSource))openCancellation=null;}
+        finally{if(version==openVersion)StatusText.Text="";tokenSource.Dispose();if(ReferenceEquals(openCancellation,tokenSource))openCancellation=null;}
     }
     private IReadOnlyList<ArchiveEntry> CurrentRows()
     {
@@ -473,9 +512,13 @@ public sealed partial class MainWindow:Window
                 e.Handled=true;var entry=row.Entry;var sourceArchive=archive;var sourceFolder=folder;
                 // Finish the routed gesture and ListView selection before the
                 // preview takes focus. There is only one activation per open.
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,async()=>{if(page=="archive"&&archive==sourceArchive&&folder==sourceFolder)await ActivateRowAsync(entry);});
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,async()=>
+                {
+                    if(page=="archive"&&archive==sourceArchive&&folder==sourceFolder)
+                        await ActivateRowAsync(entry,settings.OpenArchiveEntryWithSystemAppOnDoubleClick);
+                });
             }
-        };fileList.KeyDown+=async(_,e)=>{if(e.Key==VirtualKey.Enter&&fileList.SelectedItem is ArchiveRow row){e.Handled=true;await ActivateRowAsync(row.Entry);}else if(e.Key==VirtualKey.Delete){e.Handled=true;await DeleteSelectedAsync();}else if(e.Key==VirtualKey.C&&IsControlDown()){e.Handled=true;await CopySelectedAsync();}else if(e.Key==VirtualKey.A&&IsControlDown()){e.Handled=true;SelectAllRows();}};
+        };fileList.KeyDown+=async(_,e)=>{if(e.Key==VirtualKey.Enter&&fileList.SelectedItem is ArchiveRow row){e.Handled=true;await ActivateRowAsync(row.Entry,settings.OpenArchiveEntryWithSystemAppOnDoubleClick);}else if(e.Key==VirtualKey.Delete){e.Handled=true;await DeleteSelectedAsync();}else if(e.Key==VirtualKey.C&&IsControlDown()){e.Handled=true;await CopySelectedAsync();}else if(e.Key==VirtualKey.A&&IsControlDown()){e.Handled=true;SelectAllRows();}};
         // WinUI owns gesture recognition and input tracking. A native data object
         // supplies 7-Zip-style delayed rendering through IDataObjectProvider.
         fileList.DragItemsStarting+=FileListDragItemsStarting;
@@ -524,31 +567,64 @@ public sealed partial class MainWindow:Window
     }
     private static readonly HashSet<string> InstallerExtensions=new(StringComparer.OrdinalIgnoreCase){".exe",".msi",".msix",".appx",".msu"};
     private static bool IsInstallerEntry(ArchiveEntry entry)=>!entry.IsDirectory&&!entry.IsLink&&InstallerExtensions.Contains(entry.Extension);
-    private async Task ActivateRowAsync(ArchiveEntry entry){if(entry.IsDirectory)SetFolder(entry.NormalizedPath);else if(IsInstallerEntry(entry))await RunEntryAsync(entry);else await ShowPreviewAsync(entry);}
-    // Running an installer from an archive is a deliberate double-click action; the file is
-    // extracted to a per-run temp folder so the installer's own files stay available while it runs.
-    private async Task RunEntryAsync(ArchiveEntry entry)
+    private async Task ActivateRowAsync(ArchiveEntry entry,bool useSystemApp=false)
     {
-        if(archive==null)return;
-        var confirm=Dialog(T("运行压缩包内的程序？","Run this program from the archive?"),
-            Text(T($"将先把 {entry.Name} 解压到临时目录，再启动它。只对可信来源的文件运行。",$"This extracts {entry.Name} to a temporary folder and then starts it. Only run files from sources you trust.")),T("运行","Run"));
-        confirm.DefaultButton=ContentDialogButton.Close;
-        if(await ShowDialogAsync(confirm)!=ContentDialogResult.Primary)return;
-        var currentArchive=archive;
-        var key=await EnsurePasswordAsync();
-        if(key is null)return;
-        var tempRoot=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"New7z-run-"+Guid.NewGuid().ToString("N"));
-        string target;
-        try{Directory.CreateDirectory(tempRoot);target=ArchiveEngine.ResolveOutput(tempRoot,entry.NormalizedPath);}
-        catch(Exception ex){Notify(ex.Message,InfoBarSeverity.Error);return;}
-        void Discard()=>_=Task.Run(()=>{try{if(Directory.Exists(tempRoot))Directory.Delete(tempRoot,true);}catch{};});
-        var queued=QueueJob(T("准备运行 ","Prepare to run ")+entry.Name,tempRoot,async(progress,cancellation)=>
+        if(entry.IsDirectory)SetFolder(entry.NormalizedPath);
+        else if(IsInstallerEntry(entry))await RunEntryAsync(entry);
+        else if(useSystemApp)await OpenExtractedEntryAsync(entry);
+        else await ShowPreviewAsync(entry);
+    }
+
+    private Task RunEntryAsync(ArchiveEntry entry)=>OpenExtractedEntryAsync(entry,runInstaller:true);
+
+    private async Task OpenExtractedEntryAsync(ArchiveEntry entry,bool runInstaller=false)
+    {
+        if(archive is not {} currentArchive)return;
+        if(entry.IsLink)
         {
-            await engine.ExtractAsync(currentArchive,[entry],tempRoot,ConflictPolicy.Rename,key,progress,cancellation);
-            if(!File.Exists(target))throw new IOException(T("解压后的文件不存在。","The extracted file is missing."));
-            Process.Start(new ProcessStartInfo(target){UseShellExecute=true,WorkingDirectory=System.IO.Path.GetDirectoryName(target)??tempRoot});
-        },false,ended:job=>{if(!job.Succeeded)Discard();});
-        if(!queued)Discard();
+            Notify(T("链接条目不能使用系统应用打开。","Link entries cannot be opened with a system app."),InfoBarSeverity.Warning);
+            return;
+        }
+        var version=openVersion;
+        if(runInstaller)
+        {
+            var confirm=Dialog(T("运行压缩包内的程序？","Run this program from the archive?"),
+                Text(T($"将先把 {entry.Name} 解压到临时目录，再启动它。只对可信来源的文件运行。",$"This extracts {entry.Name} to a temporary folder and then starts it. Only run files from sources you trust.")),T("运行","Run"));
+            confirm.DefaultButton=ContentDialogButton.Close;
+            if(await ShowDialogAsync(confirm)!=ContentDialogResult.Primary||version!=openVersion)return;
+        }
+        var key=await EnsurePasswordAsync();
+        if(key is null||version!=openVersion)return;
+        var tempDirectory=System.IO.Path.GetTempPath();
+        var operation=(runInstaller?T("准备运行 ","Prepare to run "):T("打开 ","Open "))+entry.Name;
+        QueueJob(operation,tempDirectory,async(progress,cancellation)=>
+        {
+            // Each attempt gets a fresh copy. A successful launch keeps it available to the app.
+            var tempRoot=System.IO.Path.Combine(tempDirectory,"New7z-run-"+Guid.NewGuid().ToString("N"));
+            var target=ArchiveEngine.ResolveOutput(tempRoot,entry.NormalizedPath);
+            try
+            {
+                await engine.ExtractAsync(currentArchive,[entry],tempRoot,ConflictPolicy.Rename,key,progress,cancellation);
+                cancellation.ThrowIfCancellationRequested();
+                if(!File.Exists(target))throw new IOException(T("解压后的文件不存在。","The extracted file is missing."));
+                if(runInstaller)
+                {
+                    using var process=Process.Start(new ProcessStartInfo(target){UseShellExecute=true,WorkingDirectory=System.IO.Path.GetDirectoryName(target)??tempRoot});
+                }
+                else
+                {
+                    var file=await StorageFile.GetFileFromPathAsync(target);
+                    cancellation.ThrowIfCancellationRequested();
+                    if(!await Launcher.LaunchFileAsync(file))
+                        throw new IOException(T("Windows 无法打开此文件。可以先将它解压到指定位置。","Windows could not open this file. You can extract it to a folder first."));
+                }
+            }
+            catch
+            {
+                await Task.Run(()=>{try{if(Directory.Exists(tempRoot))Directory.Delete(tempRoot,true);}catch{}});
+                throw;
+            }
+        },false);
     }
     private ContentDialog Dialog(string title,UIElement content,string? primary=null)=>new(){Title=title,Content=content,PrimaryButtonText=primary??T("确定","OK"),CloseButtonText=T("取消","Cancel"),DefaultButton=ContentDialogButton.Primary,XamlRoot=Root.XamlRoot,RequestedTheme=Root.RequestedTheme};
     private readonly SemaphoreSlim dialogGate=new(1,1);
@@ -870,7 +946,7 @@ public sealed partial class MainWindow:Window
         // take longer than any timer; keep the extracted files and let the next launch
         // remove stale drag caches. Only a cancelled drag has nothing to copy.
         if(dragTemp!=null){if(!transferred){try{if(Directory.Exists(dragTemp))Directory.Delete(dragTemp,true);}catch{}}dragTemp=null;}
-        StatusText.Text=T("就绪","Ready");
+        StatusText.Text="";
     }
     private bool QueueJob(string name,string destination,Func<IProgress<EngineProgress>,CancellationToken,Task> operation,bool openTasks=true,Func<Task>? completed=null,Action<ArchiveJob>? ended=null,string? extractionFeedbackArchive=null)
     {
@@ -909,7 +985,7 @@ public sealed partial class MainWindow:Window
             {
                 activity.Dispose();if(acquired)queue.Release();
                 ended?.Invoke(job);
-                StatusText.Text=jobs.Any(j=>j.CanCancel)?T("有任务正在处理或排队","Tasks are running or queued"):T("就绪","Ready");
+                StatusText.Text=jobs.Any(j=>j.CanCancel)?T("有任务正在处理或排队","Tasks are running or queued"):"";
             }
         }
     }

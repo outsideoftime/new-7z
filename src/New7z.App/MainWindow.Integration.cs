@@ -81,5 +81,27 @@ public sealed partial class MainWindow
         var section=Stack(12);section.Children.Add(choice);
         section.Children.Add(Text(T("只在资源管理器里双击已关联的压缩包时生效。右键「用 New7z 打开」和应用里打开不变。","Applies only when you double-click an associated archive in Explorer. Open with New7z and opening inside the app stay the same."),12));
         panel.Children.Add(Card(section));
+
+        var entryChoice=new ComboBox
+        {
+            Header=T("双击包内文件","Double-click a file inside an archive"),
+            ItemsSource=new[]{T("压缩包内预览","Preview in New7z"),T("使用系统应用打开","Open with the Windows default app")},
+            SelectedIndex=settings.OpenArchiveEntryWithSystemAppOnDoubleClick?1:0,
+            HorizontalAlignment=HorizontalAlignment.Stretch
+        };
+        entryChoice.SelectionChanged+=(_,_)=>
+        {
+            var previous=settings.OpenArchiveEntryWithSystemAppOnDoubleClick;
+            var next=entryChoice.SelectedIndex==1;
+            if(entryChoice.SelectedIndex<0||next==previous)return;
+            try{settings.OpenArchiveEntryWithSystemAppOnDoubleClick=next;settings.Save();}
+            catch(Exception ex)
+            {
+                settings.OpenArchiveEntryWithSystemAppOnDoubleClick=previous;
+                entryChoice.SelectedIndex=previous?1:0;
+                Notify(ex.Message,InfoBarSeverity.Error);
+            }
+        };
+        panel.Children.Add(Card(entryChoice));
     }
 }

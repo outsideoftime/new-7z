@@ -196,10 +196,12 @@ public sealed partial class MainWindow
     private async Task LoadSystemIconAsync(ArchiveRow row)
     {
         if(!row.UseSystemIcons)return;
+        bool PreferJumbo()=>settings.ArchiveViewMode=="grid"||(Root.XamlRoot?.RasterizationScale??1d)>2d;
+        var preferJumbo=PreferJumbo();
         try
         {
-            var icon=await SystemFileIcons.ForAsync(row.Entry);
-            if(icon!=null&&row.UseSystemIcons&&settings.UseSystemArchiveEntryIcons&&fileList?.Items.Contains(row)==true)row.SystemIcon=icon;
+            var icon=await SystemFileIcons.ForAsync(row.Entry,preferJumbo);
+            if(icon!=null&&preferJumbo==PreferJumbo()&&settings.UseSystemArchiveEntryIcons&&fileList?.Items.Contains(row)==true)row.SystemIcon=icon;
         }
         catch{}
     }
@@ -332,7 +334,7 @@ public sealed partial class MainWindow
         {
             if(ReferenceEquals(archiveMetadataCancellation,cancellation))archiveMetadataCancellation=null;
             cancellation.Dispose();
-            if(version==archiveMetadataReadVersion)StatusText.Text=T("就绪 · 本地 7-Zip 26.05 引擎","Ready · local 7-Zip 26.05 engine");
+            if(version==archiveMetadataReadVersion)StatusText.Text="";
         }
     }
     private void SetArchiveViewMode(string mode)
@@ -504,6 +506,7 @@ public sealed partial class MainWindow
                 preview.IsEnabled=!entry.IsLink&&(entry.IsImage||entry.IsText);
                 if(!preview.IsEnabled)ToolTipService.SetToolTip(preview,entry.IsLink?T("链接条目暂不支持预览。","Link entries cannot be previewed yet."):T("仅支持图片与纯文本文件；其他类型请先解压，再用对应应用打开。","Only images and plain text can be previewed; extract other files and open them in their app."));
                 menu.Items.Add(preview);
+                if(!entry.IsLink)menu.Items.Add(Item(T("使用系统应用打开","Open with the Windows default app"),()=>OpenExtractedEntryAsync(entry)));
             }
         }
         menu.Items.Add(Item(extractLabel,()=>ExtractDialogAsync(SelectedEntries())));

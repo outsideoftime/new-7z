@@ -4,8 +4,20 @@
   <Grid x:Name="TitleBar" Padding="18,0,160,0"><StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center"><Image x:Name="BrandImage" Width="24" Height="24"/><TextBlock Text="New7z" FontWeight="SemiBold" VerticalAlignment="Center"/></StackPanel></Grid>
   <NavigationView x:Name="Navigation" Grid.Row="1" PaneDisplayMode="Left" OpenPaneLength="208" CompactPaneLength="48" IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="True" IsSettingsVisible="True" SelectionChanged="NavigationChanged" PaneOpened="PaneChanged" PaneClosed="PaneChanged" IsTitleBarAutoPaddingEnabled="False">
    <NavigationView.MenuItems><NavigationViewItem Content="主页" Tag="home" Icon="Home" IsSelected="True"/><NavigationViewItem Content="压缩包" Tag="archive"><NavigationViewItem.Icon><FontIcon Glyph="&#xE8B7;"/></NavigationViewItem.Icon></NavigationViewItem><NavigationViewItem Content="任务中心" Tag="tasks"><NavigationViewItem.Icon><FontIcon Glyph="&#xE9D5;"/></NavigationViewItem.Icon></NavigationViewItem></NavigationView.MenuItems>
-   <Grid x:Name="ContentLayer" Margin="8,0,14,12" Background="{ThemeResource SolidBackgroundFillColorQuarternaryBrush}" CornerRadius="8"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><InfoBar x:Name="Message" IsOpen="False" IsClosable="True" Margin="24,16,24,0"/><Grid x:Name="ContentHost" Grid.Row="1" Padding="32,24"/></Grid>
+   <Grid x:Name="ContentLayer" Margin="8,0,14,12" Background="{ThemeResource SolidBackgroundFillColorQuarternaryBrush}" CornerRadius="8">
+    <Grid x:Name="ContentHost" Padding="32,24"/>
+   </Grid>
   </NavigationView>
-  <Grid Grid.Row="2" Padding="18,0"><TextBlock x:Name="StatusText" Text="就绪 · 本地 7-Zip 26.05 引擎" FontSize="11" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></Grid>
+  <Grid Grid.Row="2" Padding="18,0" ColumnSpacing="16">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+   <TextBlock x:Name="EngineVersionText" FontSize="11" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+   <TextBlock x:Name="StatusText" Grid.Column="1" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+   <Grid x:Name="Notification" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" ColumnSpacing="6" Visibility="Collapsed">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <TextBlock x:Name="NotificationText" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+    <ContentPresenter x:Name="NotificationAction" Grid.Column="1" VerticalAlignment="Center"/>
+    <Button x:Name="DismissNotification" Grid.Column="2" Width="24" Height="24" MinWidth="0" MinHeight="0" Padding="0" Background="Transparent" BorderThickness="0" Click="DismissNotification_Click"><FontIcon Glyph="&#xE8BB;" FontSize="10"/></Button>
+   </Grid>
+  </Grid>
  </Grid>
 </Window>

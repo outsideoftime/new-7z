@@ -72,7 +72,7 @@ public sealed partial class MainWindow
             await DownloadAndPromptAsync(update,false);
         }
         catch(Exception ex){if(interactive)Notify(T("检查更新失败：","Update check failed: ")+ex.Message,InfoBarSeverity.Warning);}
-        finally{updateBusy=false;if(interactive)StatusText.Text=T("就绪 · 本地 7-Zip 26.05 引擎","Ready · local 7-Zip 26.05 engine");}
+        finally{updateBusy=false;if(interactive)StatusText.Text="";}
     }
     private async Task DownloadAndPromptAsync(UpdateInfo update,bool silent)
     {
@@ -84,7 +84,7 @@ public sealed partial class MainWindow
             if(File.Exists(target)){try{verified=await UpdateChecker.VerifyChecksumAsync(update,target);}catch{}}
             if(!verified)
             {
-                var progress=new Progress<double>(percent=>{Message.Message=T($"正在下载 New7z {update.Version.ToString(3)} · {percent:0}%",$"Downloading New7z {update.Version.ToString(3)} · {percent:0}%");Message.Severity=InfoBarSeverity.Informational;Message.ActionButton=null;Message.IsOpen=true;});
+                var progress=new Progress<double>(percent=>Notify(T($"正在下载 New7z {update.Version.ToString(3)} · {percent:0}%",$"Downloading New7z {update.Version.ToString(3)} · {percent:0}%")));
                 await UpdateChecker.DownloadAsync(update,target,progress);
                 if(!await UpdateChecker.VerifyChecksumAsync(update,target))
                 {
@@ -93,14 +93,14 @@ public sealed partial class MainWindow
                     return;
                 }
             }
-            Message.IsOpen=false;
+            ClearNotification();
             var confirm=Dialog(T("安装新版本？","Install the new version?"),Text(T($"New7z {update.Version.ToString(3)} 已下载并通过 SHA-256 校验。\n\n点击「立即安装」后应用会退出并运行安装程序；完成后可从开始菜单再次打开 New7z。",$"New7z {update.Version.ToString(3)} has been downloaded and passed SHA-256 verification.\n\nInstall now to exit the app and run the installer; reopen New7z from the Start menu afterwards.")),T("立即安装","Install now"));
             confirm.DefaultButton=ContentDialogButton.Close;
             if(await ShowDialogAsync(confirm)!=ContentDialogResult.Primary)return;
             if(jobs.Any(j=>j.Active)){Notify(T("有任务正在运行或排队，完成后再安装更新。","Tasks are running or queued. Install the update after they finish."),InfoBarSeverity.Warning);return;}
             LaunchInstaller(target);
         }
-        catch(Exception ex){if(silent)Message.IsOpen=false;else Notify(T("下载更新失败：","Update download failed: ")+ex.Message,InfoBarSeverity.Error);}
+        catch(Exception ex){if(silent)ClearNotification();else Notify(T("下载更新失败：","Update download failed: ")+ex.Message,InfoBarSeverity.Error);}
     }
     private void LaunchInstaller(string installer)
     {

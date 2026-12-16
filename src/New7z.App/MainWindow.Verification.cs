@@ -309,7 +309,7 @@ public sealed partial class MainWindow
             var images=new List<Image>();
             void ReadImages(DependencyObject node){if(node is Image view)images.Add(view);for(var i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)ReadImages(VisualTreeHelper.GetChild(node,i));}
             await Task.Delay(200);Root.UpdateLayout();ReadImages(fileList);
-            if(fileList.Items.OfType<ArchiveRow>().Any(row=>!row.Entry.IsDirectory)&&!images.Any(view=>view.Source switch{BitmapImage bitmap=>bitmap.PixelWidth>0,SoftwareBitmapSource=>true,_=>false}))throw new IOException("File type icons did not decode in the native list.");
+            if(fileList.Items.OfType<ArchiveRow>().Any(row=>!row.Entry.IsDirectory)&&!images.Any(view=>view.Source is BitmapSource {PixelWidth:>0}))throw new IOException("File type icons did not decode in the native list.");
             var archiveButtons=new List<string>();
             void ReadButtons(DependencyObject node){if(node is Button button&&button.Content is string label)archiveButtons.Add(label);for(var i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)ReadButtons(VisualTreeHelper.GetChild(node,i));}
             ReadButtons(ContentHost);

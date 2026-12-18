@@ -92,6 +92,8 @@ public sealed partial class MainWindow:Window
             _=Task.Run(CleanupTempCaches);
             _=Task.Run(()=>{try{SaveExplorerLanguage();}catch{}});
             ShowPendingIntegrationError();
+            if(AppDataStorage.MigrationError is { } migrationError)
+                Notify(T("暂时无法迁移旧版设置，本次继续使用旧数据。","Settings migration could not finish. This session is using the previous data.")+" "+migrationError.Message,InfoBarSeverity.Warning);
             if(!AppEnvironment.IsPackaged)
             {
                 var iconTheme=settings.FormatIconTheme;var customIcons=new Dictionary<string,string>(settings.FormatIcons);
@@ -115,21 +117,24 @@ public sealed partial class MainWindow:Window
     [DllImport("user32.dll",ExactSpelling=true)] private static extern uint GetDpiForWindow(nint hwnd);
     private static void CleanupTempCaches()
     {
-        try
+        foreach(var directory in new[]{SharedShellStorage.TempFolder,System.IO.Path.GetTempPath()})
         {
-            var root=System.IO.Path.GetFullPath(System.IO.Path.GetTempPath()).TrimEnd('\\')+"\\";
-            foreach(var entry in Directory.EnumerateDirectories(root,"New7z-*"))
+            try
             {
-                var path=System.IO.Path.GetFullPath(entry);
-                if(!path.StartsWith(root,StringComparison.OrdinalIgnoreCase))continue;
-                var name=System.IO.Path.GetFileName(path);
-                // A copied file must stay readable for later pastes, so copies outlive drag caches.
-                var days=name.StartsWith("New7z-drag-",StringComparison.Ordinal)||name.StartsWith("New7z-run-",StringComparison.Ordinal)?2:name.StartsWith("New7z-copy-",StringComparison.Ordinal)?7:0;
-                if(days==0)continue;
-                try{if(!File.GetAttributes(path).HasFlag(System.IO.FileAttributes.ReparsePoint)&&Directory.GetLastWriteTimeUtc(path)<DateTime.UtcNow.AddDays(-days))Directory.Delete(path,true);}catch{}
+                var root=System.IO.Path.GetFullPath(directory);
+                SharedShellStorage.EnsureNoReparse(root);
+                if(!Directory.Exists(root))continue;
+                foreach(var path in Directory.EnumerateDirectories(root,"New7z-*"))
+                {
+                    var name=System.IO.Path.GetFileName(path);
+                    // A copied file must stay readable for later pastes, so copies outlive drag caches.
+                    var days=name.StartsWith("New7z-drag-",StringComparison.Ordinal)||name.StartsWith("New7z-run-",StringComparison.Ordinal)?2:name.StartsWith("New7z-copy-",StringComparison.Ordinal)?7:0;
+                    if(days==0||!Guid.TryParse(name[(name.LastIndexOf('-')+1)..],out _))continue;
+                    try{if(!File.GetAttributes(path).HasFlag(System.IO.FileAttributes.ReparsePoint)&&Directory.GetLastWriteTimeUtc(path)<DateTime.UtcNow.AddDays(-days))Directory.Delete(path,true);}catch{}
+                }
             }
+            catch{}
         }
-        catch{}
     }
     private static string ReadEngineVersionLabel()
     {
@@ -158,10 +163,10 @@ public sealed partial class MainWindow:Window
         AutomationProperties.SetName(DismissNotification,closeLabel);
         ToolTipService.SetToolTip(DismissNotification,closeLabel);
     }
-    private void SaveExplorerLanguage()=>ExplorerPreferencesStore.SetLanguage(Loc.Language);
+    private void SaveExplorerLanguage()=>ExplorerPreferencesStore.SetLanguage(Loc.Language,!AppEnvironment.IsStoreBuild);
     private string FormatIconPath(string name)
     {
-        name=name.TrimStart('.').ToLowerInvariant();
+        name=ExplorerIcons.ArtworkName(name.TrimStart('.').ToLowerInvariant());
         if(settings.FormatIcons!=null&&settings.FormatIcons.TryGetValue(name,out var custom)&&File.Exists(custom))return custom;
         return ThemeIconPath(name);
     }
@@ -401,12 +406,19 @@ public sealed partial class MainWindow:Window
     {
         if(archive==null){var empty=Stack();empty.Children.Add(Text(T("打开一份压缩包","Open an archive"),28,true));empty.Children.Add(Text(T("支持 7z、ZIP、RAR 等格式读取。","Reads 7z, ZIP, RAR and more.")));empty.Children.Add(Button(T("打开压缩包","Open archive"),async(_,_)=>{var f=await PickArchiveAsync();if(f!=null)await OpenArchiveAsync(f);},true));ShowContent(empty);return;}
         var grid=new Grid{RowSpacing=16};grid.RowDefinitions.Add(new(){Height=GridLength.Auto});grid.RowDefinitions.Add(new(){Height=GridLength.Auto});grid.RowDefinitions.Add(new(){Height=GridLength.Auto});grid.RowDefinitions.Add(new(){Height=GridLength.Auto});grid.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});grid.RowDefinitions.Add(new(){Height=GridLength.Auto});
-        var heading=Stack(6);heading.Children.Add(Text(System.IO.Path.GetFileName(archive),26,true));var location=Text(archive,12);location.Opacity=0.65;heading.Children.Add(location);grid.Children.Add(heading);
+        var heading=Stack(6);
+        var archiveTitle=new Grid{ColumnSpacing=10};
+        archiveTitle.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        archiveTitle.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
+        if(FormatIcon(archive) is Image archiveIcon)archiveTitle.Children.Add(archiveIcon);
+        var archiveName=Text(System.IO.Path.GetFileName(archive),26,true);Grid.SetColumn(archiveName,1);archiveTitle.Children.Add(archiveName);
+        heading.Children.Add(archiveTitle);
+        var location=Text(archive,12);location.Opacity=0.65;heading.Children.Add(location);grid.Children.Add(heading);
         var actions=new Grid{ColumnSpacing=12,RowSpacing=8};
         actions.ColumnDefinitions.Add(new(){Width=GridLength.Auto});actions.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});actions.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
         actions.RowDefinitions.Add(new(){Height=GridLength.Auto});actions.RowDefinitions.Add(new(){Height=GridLength.Auto});
         var primaryActions=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};
-        primaryActions.Children.Add(Button(T("全部解压","Extract all"),async(_,_)=>await ExtractDialogAsync(entries),true));primaryActions.Children.Add(Button(T("解压选中","Extract selected"),async(_,_)=>{var chosen=SelectedEntries();if(chosen.Count>0)await ExtractDialogAsync(chosen);else Notify(T("请先选择文件或文件夹。","Select files or folders first."));}));
+        primaryActions.Children.Add(Button(T("全部解压","Extract all"),async(_,_)=>await ExtractDialogAsync(entries,wholeArchive:true),true));primaryActions.Children.Add(Button(T("解压选中","Extract selected"),async(_,_)=>{var chosen=SelectedEntries();if(chosen.Count>0)await ExtractDialogAsync(chosen);else Notify(T("请先选择文件或文件夹。","Select files or folders first."));}));
         var copySelected=Button(T("复制选中","Copy selected"),async(_,_)=>await CopySelectedAsync());ToolTipService.SetToolTip(copySelected,T("复制到剪贴板，可在资源管理器中粘贴（Ctrl+C）","Copy to the clipboard so you can paste in Explorer (Ctrl+C)"));primaryActions.Children.Add(copySelected);
         var canModify=ArchiveEngine.SupportsUpdate(archive);
         var addFiles=Button(T("添加文件","Add files"),async(_,_)=>await AddToArchiveAsync());addFiles.IsEnabled=canModify;if(!canModify)ToolTipService.SetToolTip(addFiles,T("当前格式只能读取；仅 7z 和 ZIP 支持修改。","This format is read-only; only 7z and ZIP can be modified."));primaryActions.Children.Add(addFiles);
@@ -595,7 +607,7 @@ public sealed partial class MainWindow:Window
         }
         var key=await EnsurePasswordAsync();
         if(key is null||version!=openVersion)return;
-        var tempDirectory=System.IO.Path.GetTempPath();
+        var tempDirectory=SharedShellStorage.TempFolder;
         var operation=(runInstaller?T("准备运行 ","Prepare to run "):T("打开 ","Open "))+entry.Name;
         QueueJob(operation,tempDirectory,async(progress,cancellation)=>
         {
@@ -665,15 +677,17 @@ public sealed partial class MainWindow:Window
         var target=output.Text;var inputs=sources.ToArray();var kind=format.SelectedItem.ToString()!;var compression=level.SelectedIndex switch{1=>1,2=>9,_=>5};var key=secret.Password;var header=encrypt.IsChecked==true;var selectedMethod=(method.SelectedItem as CompressionChoice)?.Value;
         QueueJob(T("压缩 ","Compress ")+System.IO.Path.GetFileName(target),ArchiveVolumes.FirstPath(target,volumeSize),async(p,ct)=>{await engine.CreateAsync(target,inputs,kind,compression,key,header,selectedMethod,p,ct,volumeSize);RememberPassword(ArchiveVolumes.FirstPath(target,volumeSize),key);});
     }
-    private async Task ExtractDialogAsync(IReadOnlyList<ArchiveEntry> selected)
+    private async Task ExtractDialogAsync(IReadOnlyList<ArchiveEntry> selected,bool wholeArchive=false)
     {
         if(archive==null||selected.Count==0){Notify(T("没有可以解压的条目。","Nothing to extract."));return;}
         var currentArchive=archive;var chosen=selected.ToArray();var key=password;
+        var recycle=wholeArchive&&UserSettings.Load().RecycleArchiveAfterExtraction;
         var panel=Stack(14);panel.Children.Add(Text($"{System.IO.Path.GetFileName(currentArchive)} · {T(chosen.Length+" 项",chosen.Length+" items")}"));
         var destination=Input(T("目标目录","Destination folder"),System.IO.Path.Combine(System.IO.Path.GetDirectoryName(currentArchive)!,ShellPaths.ArchiveStem(currentArchive)));panel.Children.Add(destination);
         panel.Children.Add(Button(T("选择文件夹","Choose folder"),async(_,_)=>{var path=await PickFolderAsync();if(path!=null)destination.Text=path;}));
         var conflict=new ComboBox{Header=T("遇到同名文件","On name conflict"),ItemsSource=new[]{T("自动重命名，保留两者","Rename, keep both"),T("跳过已有文件","Skip existing files"),T("替换已有文件","Replace existing files")},SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};panel.Children.Add(conflict);
-        var note=Text(T("只写入选定目录；不删除源压缩包。","Only writes to the chosen folder; the source archive is not deleted."),12);panel.Children.Add(note);
+        if(recycle)panel.Children.Add(Text(ArchiveRecycleSource.EnabledHint,12));
+        var note=Text("",12);panel.Children.Add(note);
         var dialog=Dialog(T("解压到","Extract to"),new ScrollViewer{Content=panel,MaxHeight=560,MinWidth=480},T("开始解压","Start extraction"));
         dialog.PrimaryButtonClick+=(_,e)=>{if(string.IsNullOrWhiteSpace(destination.Text)){e.Cancel=true;note.Text=T("请输入目标目录。","Enter a destination folder.");}};
         if(await ShowDialogAsync(dialog)!=ContentDialogResult.Primary)return;
@@ -685,20 +699,46 @@ public sealed partial class MainWindow:Window
         if(chosen.Any(e=>e.Encrypted)&&string.IsNullOrEmpty(key)){key=await AskPasswordAsync(currentArchive);if(key==null)return;password=key;}
         var target=destination.Text;var policy=(ConflictPolicy)conflict.SelectedIndex;
         var name=T("解压 ","Extract ")+System.IO.Path.GetFileName(currentArchive)+T($" · {chosen.Length} 项",$" · {chosen.Length} items");
-        QueueJob(name,target,async(progress,cancellation)=>
+        QueueJobWithWarning(name,target,async(progress,cancellation)=>
         {
+            using var source=recycle?new ArchiveRecycleSource(currentArchive):null;
             var currentKey=key;
+            var incorrectPassword=false;
             while(true)
             {
-                try{await engine.ExtractAsync(currentArchive,chosen,target,policy,currentKey,progress,cancellation);password=currentKey;RememberPassword(currentArchive,currentKey);return;}
+                try
+                {
+                    var items=source!=null?await engine.ListAsync(currentArchive,currentKey,cancellation):chosen;
+                    var result=await engine.ExtractAsync(currentArchive,items,target,policy,currentKey,progress,cancellation,checkRecycleEligibility:source!=null);
+                    if(string.Equals(archive,currentArchive,StringComparison.OrdinalIgnoreCase))password=currentKey;
+                    RememberPassword(currentArchive,currentKey);
+                    return !incorrectPassword&&source!=null&&result.CanRecycleSource
+                        ?await CompleteArchiveRecycleAsync(currentArchive,source,cancellation):null;
+                }
                 catch(ArchivePasswordException)
                 {
-                    var incorrect=currentKey!=null;if(incorrect)ForgetPassword(currentArchive);
+                    var incorrect=currentKey!=null;
+                    if(incorrect){incorrectPassword=true;ForgetPassword(currentArchive);}
                     currentKey=await AskPasswordAsync(currentArchive,incorrect,true);
                     if(currentKey==null)throw new OperationCanceledException(cancellation);
                 }
             }
         },extractionFeedbackArchive:currentArchive);
+    }
+    private async Task<string?> CompleteArchiveRecycleAsync(string path,ArchiveRecycleSource source,CancellationToken cancellation)
+    {
+        if(!await source.TryRecycleAsync(cancellation))
+        {
+            cancellation.ThrowIfCancellationRequested();
+            return source.FailureMessage;
+        }
+        if(string.Equals(archive,path,StringComparison.OrdinalIgnoreCase))
+        {
+            archiveMetadataCancellation?.Cancel();++archiveMetadataReadVersion;
+            archive=null;password=null;entries=[];Title="New7z";
+            if(page=="archive")ShowArchive();
+        }
+        return null;
     }
     private async Task AddToArchiveAsync()
     {
@@ -801,10 +841,11 @@ public sealed partial class MainWindow:Window
         var currentArchive=archive;
         var key=await EnsurePasswordAsync();
         if(key is null)return;
-        var tempRoot=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"New7z-copy-"+Guid.NewGuid().ToString("N"));
+        var tempRoot=System.IO.Path.Combine(SharedShellStorage.TempFolder,"New7z-copy-"+Guid.NewGuid().ToString("N"));
         string[] rootPaths;
         try
         {
+            SharedShellStorage.EnsureNoReparse(tempRoot);
             Directory.CreateDirectory(tempRoot);
             var outputs=ArchiveEngine.ResolveOutputs(tempRoot,selected);
             // Keyed by archive path: table rows for implicit folders share the same sentinel index.
@@ -898,7 +939,8 @@ public sealed partial class MainWindow:Window
             dragJob=new ArchiveJob(T("拖动解压 ","Drag extract ")+string.Join(", ",rows.Select(r=>r.Name)),T("等待目标接收文件","Waiting for the drop target to request files"));
             dragJob.Cancelable=false;
             dragJob.Status=T("等待目标接收文件…","Waiting for the drop target…");jobs.Insert(0,dragJob);
-            dragTemp=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"New7z-drag-"+Guid.NewGuid().ToString("N"));
+            dragTemp=System.IO.Path.Combine(SharedShellStorage.TempFolder,"New7z-drag-"+Guid.NewGuid().ToString("N"));
+            SharedShellStorage.EnsureNoReparse(dragTemp);
             var package=WinRT.MarshalInspectable<DataPackage>.FromManaged(e.Data);
             try{dragData=engine.CreateDragData(package,archive,selected,rows,dragTemp,Hwnd,password);}
             finally{System.Runtime.InteropServices.Marshal.Release(package);}
@@ -949,12 +991,14 @@ public sealed partial class MainWindow:Window
         StatusText.Text="";
     }
     private bool QueueJob(string name,string destination,Func<IProgress<EngineProgress>,CancellationToken,Task> operation,bool openTasks=true,Func<Task>? completed=null,Action<ArchiveJob>? ended=null,string? extractionFeedbackArchive=null)
+        =>QueueJobWithWarning(name,destination,async(progress,cancellation)=>{await operation(progress,cancellation);return null;},openTasks,completed,ended,extractionFeedbackArchive);
+    private bool QueueJobWithWarning(string name,string destination,Func<IProgress<EngineProgress>,CancellationToken,Task<string?>> operation,bool openTasks=true,Func<Task>? completed=null,Action<ArchiveJob>? ended=null,string? extractionFeedbackArchive=null)
     {
         if(installingUpdate){Notify(T("正在准备安装更新，请稍后重试。","An update is being prepared. Try again afterwards."),InfoBarSeverity.Warning);return false;}
         IDisposable activity;
         try{activity=ArchiveActivity.BeginTask();}catch(Exception ex){Notify(ex.Message,InfoBarSeverity.Warning);return false;}
         var job=new ArchiveJob(name,destination);job.Status=T("等待中","Waiting");
-        job.Retry=()=>{if(!job.Active&&QueueJob(name,destination,operation,openTasks,completed,ended,extractionFeedbackArchive)){jobs.Remove(job);if(page=="tasks")ShowTasks();}};
+        job.Retry=()=>{if(!job.Active&&QueueJobWithWarning(name,destination,operation,openTasks,completed,ended,extractionFeedbackArchive)){jobs.Remove(job);if(page=="tasks")ShowTasks();}};
         jobs.Insert(0,job);if(openTasks)SelectPage("tasks");
         _=Run();return true;
         async Task Run()
@@ -970,9 +1014,11 @@ public sealed partial class MainWindow:Window
                     if(last.ElapsedMilliseconds<100&&p.Completed<p.Total)return;
                     last.Restart();job.Report(p,elapsed.Elapsed);
                 });
-                await operation(progress,job.Cancellation.Token);
+                var warning=await operation(progress,job.Cancellation.Token);
                 if(completed!=null){try{await completed();}catch(Exception ex){Notify(ex.Message,InfoBarSeverity.Error);}}
-                CompleteJob(job);Notify(T(name+" 已完成。",name+" completed."),InfoBarSeverity.Success);
+                CompleteJob(job);
+                if(warning!=null)Notify(warning,InfoBarSeverity.Warning);
+                else Notify(T(name+" 已完成。",name+" completed."),InfoBarSeverity.Success);
             }
             catch(OperationCanceledException){job.Cancelled=true;job.Status=T("已取消","Cancelled");job.Active=false;}
             catch(Exception ex)
@@ -1183,7 +1229,13 @@ public sealed partial class MainWindow:Window
         formats.Children.Add(themePreview);
         formats.Children.Add(Text(T("单个格式的自定义图标优先于主题；「恢复默认」会回到当前主题的图标。","A per-format custom icon takes priority over the theme; Restore default uses the theme icon."),12));
         formats.Children.Add(Button(T("选择默认应用","Choose default apps"),(_,_)=>OpenDefaultAppsSettings()));
-        foreach(var ext in FormatNames)
+        var additionalFormats=ArchiveFormats.FileExtensions
+            .Select(extension=>ExplorerIcons.ArtworkName(extension[1..]))
+            .Distinct()
+            .Except(FormatNames)
+            .Where(name=>File.Exists(ThemeIconPath(name)))
+            .OrderBy(name=>name,StringComparer.Ordinal);
+        foreach(var ext in FormatNames.Concat(additionalFormats))
         {
             var row=new Grid{ColumnSpacing=12};
             row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(40)});
@@ -1193,7 +1245,8 @@ public sealed partial class MainWindow:Window
             var formatPreview=new Image{Width=32,Height=32,VerticalAlignment=VerticalAlignment.Center};
             SetFormatPreview(formatPreview,ext);
             row.Children.Add(formatPreview);
-            var label=Text(ext.ToUpperInvariant(),14,true);label.VerticalAlignment=VerticalAlignment.Center;Grid.SetColumn(label,1);row.Children.Add(label);
+            var formatLabel=ext=="lzh"?"LZH / LHA":ext.ToUpperInvariant();
+            var label=Text(formatLabel,14,true);label.VerticalAlignment=VerticalAlignment.Center;Grid.SetColumn(label,1);row.Children.Add(label);
             Button? reset=null;
             var replace=Button(T("替换","Replace"),async(_,_)=>
             {
@@ -1207,13 +1260,13 @@ public sealed partial class MainWindow:Window
                     SetFormatPreview(formatPreview,ext);if(reset!=null)reset.IsEnabled=true;
                     var synced=await SyncExplorerIconsAsync();DeleteCustomIcon(previous);
                     // The in-app icon is already saved; Explorer can only show it when it owns the extension.
-                    if(synced&&!ExplorerIcons.IsDefaultHandler(ext))
+                    if(synced&&!ExplorerIcons.IsDefaultHandler(ext)&&(ext!="lzh"||!ExplorerIcons.IsDefaultHandler("lha")))
                         Notify(T($"{ext.ToUpperInvariant()} 的默认程序不是 New7z，资源管理器仍会显示其他程序的图标。设为默认应用后即可显示新图标。",$"{ext.ToUpperInvariant()} is not handled by New7z, so Explorer keeps another app's icon. Set New7z as the default app to show it."),InfoBarSeverity.Warning,T("设置默认应用","Set default app"),OpenDefaultAppsSettings);
                 }
                 catch(Exception ex){Notify(ex.Message,InfoBarSeverity.Error);}
                 finally{if(!saved&&target.Length>0)DeleteCustomIcon(target);formatSettings.IsEnabled=true;}
             });
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(replace,T("替换 ","Replace ")+ext.ToUpperInvariant()+T(" 图标"," icon"));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(replace,T("替换 ","Replace ")+formatLabel+T(" 图标"," icon"));
             Grid.SetColumn(replace,2);row.Children.Add(replace);
             reset=Button(T("恢复默认","Restore default"),async(_,_)=>
             {
@@ -1230,7 +1283,7 @@ public sealed partial class MainWindow:Window
                 catch(Exception ex){Notify(ex.Message,InfoBarSeverity.Error);}
                 finally{formatSettings.IsEnabled=true;}
             });
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(reset,T("恢复 ","Restore ")+ext.ToUpperInvariant()+T(" 默认图标"," default icon"));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(reset,T("恢复 ","Restore ")+formatLabel+T(" 默认图标"," default icon"));
             reset.IsEnabled=settings.FormatIcons.ContainsKey(ext);
             Grid.SetColumn(reset,3);row.Children.Add(reset);
             formats.Children.Add(row);
@@ -1249,7 +1302,7 @@ public sealed partial class MainWindow:Window
         panel.Children.Add(Text(T("选择要调整的设置类别。","Choose a category to adjust.")));
         var rows=Stack(8);
         foreach(var (category,glyph,title,description) in new[]{
-            ("general","",T("常规","General"),T("界面语言、应用主题、最近使用和应用更新","Language, theme, Recent and app updates")),
+            ("general","",T("常规","General"),T("语言、主题、解压、最近使用和更新","Language, theme, extraction, Recent and updates")),
             ("compression","",T("压缩","Compression"),T("默认压缩格式和压缩方法","Default archive format and compression method")),
             ("passwords","",T("密码管理","Password manager"),T("查看和删除已记住的压缩包密码","View and remove remembered archive passwords")),
             ("explorer","",T("右键菜单","Context menu"),T("资源管理器菜单命令和任务弹出窗口","Explorer menu commands and the task popup")),
@@ -1286,7 +1339,7 @@ public sealed partial class MainWindow:Window
         header.Children.Add(back);header.Children.Add(Text(SettingsCategoryTitle(category),28,true));panel.Children.Add(header);
         switch(category)
         {
-            case "general":AddGeneralSettings(panel);AddUpdateSettings(panel);break;
+            case "general":AddGeneralSettings(panel);AddExtractionSettings(panel);AddUpdateSettings(panel);break;
             case "compression":AddCompressionSettings(panel);break;
             case "passwords":AddPasswordSettings(panel);break;
             case "explorer":AddExplorerSettings(panel);break;

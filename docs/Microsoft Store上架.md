@@ -61,11 +61,12 @@ pwsh -File scripts/build-msix.ps1 -RequireStoreIdentity
 | 文件关联 | `Integrate-Shell.ps1` 写注册表 | 包清单声明，自动出现在「打开方式」 |
 | 资源管理器右键菜单 | 支持 | 支持（打包 COM 扩展） |
 | 安装位置 | `%LOCALAPPDATA%\Programs\New7z` | `WindowsApps`（只读） |
-| 设置存储 | `%LOCALAPPDATA%\New7z` | 同一目录，已申请不虚拟化，与其他版本共用 |
+| 应用设置 | `%LOCALAPPDATA%\New7z` | 当前包的 `LocalCache\New7z` |
+| 右键集成数据 | `%USERPROFILE%\.new7z-shared` | 同一目录 |
 | 卸载 | Inno 卸载程序 | Windows「已安装的应用」 |
 
 ## 已知限制
 
-- **右键菜单设置的 `unvirtualizedResources` 受限能力**：Partner Center 于 2026-11-09 拒绝了当前请求。若保留此功能并申请复议，需在 Partner Center 补充有效的支持联系方式或开发者网站，并明确说明：应用设置与打包的 Explorer COM 菜单处理程序需要共享 `HKCU\\Software\\New7z` 的命令开关和自动关闭偏好；该豁免仅限应用自身键值，不读写其他应用数据。若不申请复议，则需先移除该能力及相应虚拟化排除，并改造设置与菜单处理程序的数据共享后再提交。
-- **设置不迁移**：从安装包版本切换到 Store 版本时，主题、语言、最近使用记录不会自动带过去（两者目录相同但 Store 版首次运行使用自己的默认值）。
+- **右键集成**：商店清单保留 `runFullTrust`。右键菜单偏好、命令请求、给外部程序使用的临时解压文件和安装器任务锁通过用户目录共享，商店包无需申请 `unvirtualizedResources`。
+- **原地升级**：商店版首次启动导入旧设置、最近记录、加密密码、任务记录和自定义图标，保留旧文件。导入后两版各自保存应用设置，右键菜单偏好继续共用。提交前应使用签名的 MSIX 验证全新安装和旧版原地升级。
 - **本地安装测试**：安装未签名的 `.msix` 需要开启开发者模式并用自签名证书，或直接把包上传到 Partner Center 用其测试通道验证。

@@ -13,6 +13,7 @@ internal sealed record EngineRequest
     public ArchiveEntry[] Entries {get;init;}=[];
     public string Destination {get;init;}="";
     public ConflictPolicy Policy {get;init;}
+    public bool CheckRecycleEligibility {get;init;}
     public ExtractionLimits Limits {get;init;}=ExtractionLimits.Default;
     public ulong ReadLimit {get;init;}
     public string[] Sources {get;init;}=[];
@@ -72,7 +73,7 @@ public static class EngineWorker
                 case "test":await engine.TestAsync(request.Path,request.Password,progress,token).ConfigureAwait(false);break;
                 case "create":await engine.CreateAsync(request.Path,request.Sources,request.Format,request.Level,request.Password,request.EncryptNames,request.Method,progress,token,request.VolumeSize).ConfigureAwait(false);break;
                 case "modify":await engine.ModifyAsync(request.Path,request.Indices,request.Additions,request.Password,progress,token).ConfigureAwait(false);break;
-                case "extract":result=result with{Extraction=await engine.ExtractAsync(request.Path,request.Entries,request.Destination,request.Policy,request.Password,progress,token,request.Limits).ConfigureAwait(false)};break;
+                case "extract":result=result with{Extraction=await engine.ExtractAsync(request.Path,request.Entries,request.Destination,request.Policy,request.Password,progress,token,request.Limits,request.CheckRecycleEligibility).ConfigureAwait(false)};break;
                 default:throw new ArgumentException("Unknown worker action.");
             }
             Send(result);

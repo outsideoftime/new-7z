@@ -6,8 +6,7 @@
   xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
   xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  xmlns:virtualization="http://schemas.microsoft.com/appx/manifest/virtualization/windows10"
-  IgnorableNamespaces="uap com desktop4 desktop5 rescap virtualization">
+  IgnorableNamespaces="uap com desktop4 desktop5 rescap">
 
   <!--
     Identity values come from Partner Center (App management > Product identity).
@@ -15,7 +14,7 @@
   -->
   <Identity Name="B8EC7EE8.New7z"
             Publisher="CN=7C74DB3A-AD98-46DA-A414-D5D981956821"
-            Version="1.0.17.0"
+            Version="1.0.18.0"
             ProcessorArchitecture="x64" />
 
   <Properties>
@@ -23,21 +22,6 @@
     <PublisherDisplayName>Seven</PublisherDisplayName>
     <Logo>Assets\Store\StoreLogo.png</Logo>
 
-    <!--
-      The context menu handler runs outside the app process, so the settings it reads
-      must live in the real per-user registry instead of the package's private hive.
-      Windows 11 honors these per-key and per-folder exclusions.
-    -->
-    <virtualization:RegistryWriteVirtualization>
-      <virtualization:ExcludedKeys>
-        <virtualization:ExcludedKey>HKEY_CURRENT_USER\Software\New7z</virtualization:ExcludedKey>
-      </virtualization:ExcludedKeys>
-    </virtualization:RegistryWriteVirtualization>
-    <virtualization:FileSystemWriteVirtualization>
-      <virtualization:ExcludedDirectories>
-        <virtualization:ExcludedDirectory>$(KnownFolder:LocalAppData)\New7z</virtualization:ExcludedDirectory>
-      </virtualization:ExcludedDirectories>
-    </virtualization:FileSystemWriteVirtualization>
   </Properties>
 
   <Dependencies>
@@ -62,61 +46,274 @@
       <Extensions>
         <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="new7z-7z">
+            <uap:Logo>Assets\Formats\7z.png</uap:Logo>
             <uap:SupportedFileTypes><uap:FileType>.7z</uap:FileType></uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
         </uap:Extension>
         <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="new7z-zip">
+            <uap:Logo>Assets\Formats\zip.png</uap:Logo>
             <uap:SupportedFileTypes><uap:FileType>.zip</uap:FileType></uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
         </uap:Extension>
         <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="new7z-rar">
+            <uap:Logo>Assets\Formats\rar.png</uap:Logo>
             <uap:SupportedFileTypes><uap:FileType>.rar</uap:FileType></uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
         </uap:Extension>
         <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="new7z-tar">
+            <uap:Logo>Assets\Formats\tar.png</uap:Logo>
             <uap:SupportedFileTypes><uap:FileType>.tar</uap:FileType></uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
         </uap:Extension>
         <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="new7z-gz">
+            <uap:Logo>Assets\Formats\gz.png</uap:Logo>
             <uap:SupportedFileTypes><uap:FileType>.gz</uap:FileType></uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
         </uap:Extension>
         <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="new7z-xz">
+            <uap:Logo>Assets\Formats\xz.png</uap:Logo>
             <uap:SupportedFileTypes><uap:FileType>.xz</uap:FileType></uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
         </uap:Extension>
         <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="new7z-bz2">
+            <uap:Logo>Assets\Formats\bz2.png</uap:Logo>
             <uap:SupportedFileTypes><uap:FileType>.bz2</uap:FileType></uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
         </uap:Extension>
         <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="new7z-iso">
+            <uap:Logo>Assets\Formats\iso.png</uap:Logo>
             <uap:SupportedFileTypes><uap:FileType>.iso</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-lzma">
+            <uap:Logo>Assets\Formats\lzma.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.lzma</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-lzma86">
+            <uap:Logo>Assets\Formats\lzma86.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.lzma86</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-wim">
+            <uap:Logo>Assets\Formats\wim.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.wim</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-apfs">
+            <uap:Logo>Assets\Formats\apfs.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.apfs</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-ar">
+            <uap:Logo>Assets\Formats\ar.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.ar</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-arj">
+            <uap:Logo>Assets\Formats\arj.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.arj</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-cab">
+            <uap:Logo>Assets\Formats\cab.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.cab</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-chm">
+            <uap:Logo>Assets\Formats\chm.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.chm</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-cpio">
+            <uap:Logo>Assets\Formats\cpio.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.cpio</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-cramfs">
+            <uap:Logo>Assets\Formats\cramfs.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.cramfs</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-dmg">
+            <uap:Logo>Assets\Formats\dmg.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.dmg</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-ext">
+            <uap:Logo>Assets\Formats\ext.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.ext</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-fat">
+            <uap:Logo>Assets\Formats\fat.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.fat</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-gpt">
+            <uap:Logo>Assets\Formats\gpt.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.gpt</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-hfs">
+            <uap:Logo>Assets\Formats\hfs.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.hfs</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-ihex">
+            <uap:Logo>Assets\Formats\ihex.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.ihex</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-lzh">
+            <uap:Logo>Assets\Formats\lzh.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.lzh</uap:FileType><uap:FileType>.lha</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-mbr">
+            <uap:Logo>Assets\Formats\mbr.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.mbr</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-msi">
+            <uap:Logo>Assets\Formats\msi.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.msi</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-nsis">
+            <uap:Logo>Assets\Formats\nsis.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.nsis</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-ntfs">
+            <uap:Logo>Assets\Formats\ntfs.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.ntfs</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-qcow2">
+            <uap:Logo>Assets\Formats\qcow2.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.qcow2</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-rpm">
+            <uap:Logo>Assets\Formats\rpm.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.rpm</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-squashfs">
+            <uap:Logo>Assets\Formats\squashfs.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.squashfs</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-udf">
+            <uap:Logo>Assets\Formats\udf.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.udf</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-uefi">
+            <uap:Logo>Assets\Formats\uefi.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.uefi</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-vdi">
+            <uap:Logo>Assets\Formats\vdi.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.vdi</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-vhd">
+            <uap:Logo>Assets\Formats\vhd.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.vhd</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-vhdx">
+            <uap:Logo>Assets\Formats\vhdx.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.vhdx</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-vmdk">
+            <uap:Logo>Assets\Formats\vmdk.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.vmdk</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-xar">
+            <uap:Logo>Assets\Formats\xar.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.xar</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-z">
+            <uap:Logo>Assets\Formats\z.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.z</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-zst">
+            <uap:Logo>Assets\Formats\zst.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.zst</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-zstd">
+            <uap:Logo>Assets\Formats\zstd.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.zstd</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-tzst">
+            <uap:Logo>Assets\Formats\tzst.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.tzst</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="new7z-lz4">
+            <uap:Logo>Assets\Formats\lz4.png</uap:Logo>
+            <uap:SupportedFileTypes><uap:FileType>.lz4</uap:FileType></uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
         </uap:Extension>
         <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="new7z-additional-archives">
             <uap:SupportedFileTypes>
-              <uap:FileType>.001</uap:FileType><uap:FileType>.002</uap:FileType><uap:FileType>.lzma</uap:FileType><uap:FileType>.lzma86</uap:FileType>
-              <uap:FileType>.txz</uap:FileType><uap:FileType>.wim</uap:FileType><uap:FileType>.apfs</uap:FileType>
-              <uap:FileType>.ar</uap:FileType><uap:FileType>.arj</uap:FileType><uap:FileType>.cab</uap:FileType>
-              <uap:FileType>.chm</uap:FileType><uap:FileType>.cpio</uap:FileType><uap:FileType>.cramfs</uap:FileType>
-              <uap:FileType>.dmg</uap:FileType><uap:FileType>.ext</uap:FileType><uap:FileType>.fat</uap:FileType>
-              <uap:FileType>.gpt</uap:FileType><uap:FileType>.hfs</uap:FileType><uap:FileType>.ihex</uap:FileType>
-              <uap:FileType>.lzh</uap:FileType><uap:FileType>.lha</uap:FileType><uap:FileType>.mbr</uap:FileType>
-              <uap:FileType>.msi</uap:FileType><uap:FileType>.nsis</uap:FileType><uap:FileType>.ntfs</uap:FileType>
-              <uap:FileType>.qcow2</uap:FileType><uap:FileType>.rpm</uap:FileType><uap:FileType>.squashfs</uap:FileType>
-              <uap:FileType>.udf</uap:FileType><uap:FileType>.uefi</uap:FileType><uap:FileType>.vdi</uap:FileType>
-              <uap:FileType>.vhd</uap:FileType><uap:FileType>.vhdx</uap:FileType><uap:FileType>.vmdk</uap:FileType>
-              <uap:FileType>.xar</uap:FileType><uap:FileType>.z</uap:FileType><uap:FileType>.tgz</uap:FileType>
-              <uap:FileType>.tbz</uap:FileType><uap:FileType>.tbz2</uap:FileType><uap:FileType>.zst</uap:FileType>
-              <uap:FileType>.zstd</uap:FileType><uap:FileType>.tzst</uap:FileType><uap:FileType>.lz4</uap:FileType>
+              <uap:FileType>.001</uap:FileType><uap:FileType>.002</uap:FileType>
+              <uap:FileType>.txz</uap:FileType><uap:FileType>.tgz</uap:FileType>
+              <uap:FileType>.tbz</uap:FileType><uap:FileType>.tbz2</uap:FileType>
               <uap:FileType>.gzip</uap:FileType><uap:FileType>.bzip2</uap:FileType>
             </uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
@@ -148,6 +345,5 @@
 
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
-    <rescap:Capability Name="unvirtualizedResources" />
   </Capabilities>
 </Package>

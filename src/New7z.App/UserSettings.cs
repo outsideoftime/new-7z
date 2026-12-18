@@ -14,6 +14,7 @@ public sealed class UserSettings
     public string DefaultFormat {get;set;}="7z";
     public string Default7zMethod {get;set;}="LZMA2";
     public string DefaultZipMethod {get;set;}="Deflate";
+    public bool RecycleArchiveAfterExtraction {get;set;}
     public Dictionary<string,string> FormatIcons {get;set;}=[];
     public string DoubleClickAction {get;set;}="open";
     public bool OpenArchiveEntryWithSystemAppOnDoubleClick {get;set;}
@@ -31,7 +32,7 @@ public sealed class UserSettings
     public int UpdateCheckIntervalMinutes {get;set;}=1440;
     public DateTime LastUpdateCheckUtc {get;set;}
     public List<string> Recent {get;set;}=[];
-    public static string Folder=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"New7z");
+    public static string Folder=>AppDataStorage.Folder;
     public static readonly int[] UpdateIntervals=[15,60,360,1440,10080];
     private string? storageFolder,baseline;
     private string StorageFolder=>storageFolder??Folder;
@@ -104,6 +105,7 @@ public sealed class UserSettings
     {
         Theme=value.Theme;Language=value.Language;IconPath=value.IconPath;UseSystemArchiveEntryIcons=value.UseSystemArchiveEntryIcons;FormatIconTheme=value.FormatIconTheme;
         DefaultFormat=value.DefaultFormat;Default7zMethod=value.Default7zMethod;DefaultZipMethod=value.DefaultZipMethod;
+        RecycleArchiveAfterExtraction=value.RecycleArchiveAfterExtraction;
         DoubleClickAction=value.DoubleClickAction;OpenArchiveEntryWithSystemAppOnDoubleClick=value.OpenArchiveEntryWithSystemAppOnDoubleClick;
         VisibleColumns=value.VisibleColumns;ArchiveViewMode=value.ArchiveViewMode;ArchiveGridItemSize=value.ArchiveGridItemSize;ShowRecent=value.ShowRecent;
         WindowWidth=value.WindowWidth;WindowHeight=value.WindowHeight;WindowMaximized=value.WindowMaximized;PaneExpanded=value.PaneExpanded;

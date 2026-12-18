@@ -19,7 +19,8 @@ public sealed partial class ShellTaskWindow:Window
     private readonly string? startupError;
     private readonly ArchiveEngine engine=new();
     private CancellationTokenSource cancellation=new();
-    private bool loaded,running,closingDialog,closeWhenDone,windowClosed;
+    private bool loaded,running,closingDialog,closeWhenDone,windowClosed,recycling;
+    private bool recycleSourceArchives;
     private int batchIndex;
     private readonly string taskId=Guid.NewGuid().ToString("N");
     private string? destination;
@@ -114,6 +115,7 @@ public sealed partial class ShellTaskWindow:Window
         if(startupError!=null){ShowFailure(startupError);return;}
         if(request==null){ShowFailure(T("没有可执行的任务。","There is no task to run."));return;}
         var action=request.Action;
+        recycleSourceArchives=(action is "extract-to" or "extract-here" or "extract-named")&&UserSettings.Load().RecycleArchiveAfterExtraction;
         Heading.Text=action.StartsWith("create")?T("压缩文件","Create Archive"):action=="test"?T("测试完整性","Test Integrity"):action=="extract-named"?T("智能解压","Smart Extract"):T("解压文件","Extract Files");
         Title="New7z · "+Heading.Text;
         SourceText.Text=action=="extract-entries"?T($"{System.IO.Path.GetFileName(request.Paths[0])} · {request.Entries?.Length??0} 项",$"{System.IO.Path.GetFileName(request.Paths[0])} · {request.Entries?.Length??0} items"):request.Paths.Length==1?System.IO.Path.GetFileName(request.Paths[0]):T($"已选择 {request.Paths.Length} 个项目",$"Selected {request.Paths.Length} items");
@@ -152,7 +154,9 @@ public sealed partial class ShellTaskWindow:Window
         {
             StartButton.Content=T("开始解压","Start Extraction");
             conflict=new ComboBox{Header=T("遇到同名文件","On Existing Files"),ItemsSource=new[]{T("自动重命名，保留两者","Rename Automatically, Keep Both"),T("跳过已有文件","Skip Existing Files"),T("替换已有文件","Replace Existing Files")},SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};Configuration.Children.Add(conflict);
-            Configuration.Children.Add(new TextBlock{Text=request.Paths.Length>1?T("每个压缩包解压到独立子文件夹，不删除源文件。","Each archive is extracted to its own subfolder; source files are kept."):T("不删除源压缩包。","The source archive is kept."),TextWrapping=TextWrapping.Wrap});
+            if(request.Paths.Length>1)Configuration.Children.Add(new TextBlock{Text=T("每个压缩包解压到独立子文件夹。","Each archive is extracted to its own subfolder."),TextWrapping=TextWrapping.Wrap});
+            if(recycleSourceArchives)
+                Configuration.Children.Add(new TextBlock{Text=ArchiveRecycleSource.EnabledHint,TextWrapping=TextWrapping.Wrap});
         }
         output.Focus(FocusState.Programmatic);Root.DispatcherQueue.TryEnqueue(ResizeToContent);
     }
@@ -215,6 +219,8 @@ public sealed partial class ShellTaskWindow:Window
         PersistSharedTask(T("正在处理","Running"));
         Root.DispatcherQueue.TryEnqueue(ResizeToContent);
         bool succeeded=false;
+        var readyToRecycle=new List<ArchiveRecycleSource>();
+        var recycleWarnings=new List<string>();
         try
         {
             using var activity=ArchiveActivity.BeginTask();
@@ -227,7 +233,7 @@ public sealed partial class ShellTaskWindow:Window
                 var step=i;
                 var progress=new Progress<EngineProgress>(p=>
                 {
-                    if(!running||batchIndex!=step||p.Total==0)return;
+                    if(!running||recycling||batchIndex!=step||p.Total==0)return;
                     Progress.IsIndeterminate=false;
                     Progress.Value=Math.Max(Progress.Value,Math.Min(100,(step+Math.Clamp(p.Completed/(double)p.Total,0,1))*100/count));
                     PercentText.Text=$"{Progress.Value:0}%";
@@ -242,11 +248,35 @@ public sealed partial class ShellTaskWindow:Window
                     await engine.CreateAsync(targets[0],request.Paths,kind,compression,secret?.Password,encryptNames?.IsChecked==true,methodName,progress,cancellation.Token,volumeSize);
                     RememberPassword(ArchiveVolumes.FirstPath(targets[0],volumeSize),secret?.Password);
                 }
-                else await ProcessArchiveAsync(request.Paths[i],targets[i],progress);
+                else
+                {
+                    ArchiveRecycleSource? source=recycleSourceArchives?new(request.Paths[i]):null;
+                    try
+                    {
+                        if(await ProcessArchiveAsync(request.Paths[i],targets[i],progress,source!=null)&&source!=null)
+                        {readyToRecycle.Add(source);source=null;}
+                    }
+                    finally{source?.Dispose();}
+                }
+            }
+            cancellation.Token.ThrowIfCancellationRequested();
+            // Keep sources available for retry until the entire Explorer task has extracted.
+            if(readyToRecycle.Count>0&&!closingDialog)
+            {
+                recycling=true;CancelButton.IsEnabled=false;
+                StatusText.Text=T("正在将原压缩包移到回收站…","Moving source archives to the Recycle Bin…");
+                PersistSharedTask(StatusText.Text);
+                foreach(var source in readyToRecycle)
+                    if(!await source.TryRecycleAsync(cancellation.Token))recycleWarnings.Add(source.FailureMessage);
             }
             Progress.IsIndeterminate=false;Progress.Value=100;PercentText.Text="100%";StatusText.Text=T("已完成","Completed");
             ShowMessage(request.Action=="test"?T("完整性测试通过","Integrity Test Passed"):creating?T("压缩完成","Compression Complete"):T("解压完成","Extraction Complete"),request.Action=="test"?T("所选压缩包未发现完整性错误。","No integrity errors were found in the selected archives."):T("文件已保存到目标位置。","Files were saved to the target location."),InfoBarSeverity.Success);
-            if(!string.IsNullOrEmpty(passwordStoreNotice))ShowMessage(T("任务已完成，但密码库未更新","Task completed, but the password manager was not updated"),passwordStoreNotice,InfoBarSeverity.Warning);
+            if(recycleWarnings.Count>0)
+            {
+                if(!string.IsNullOrEmpty(passwordStoreNotice))recycleWarnings.Add(T("密码库未更新。","The password manager was not updated.")+" "+passwordStoreNotice);
+                ShowMessage(T("原压缩包回收未完成","Source archive recycling incomplete"),string.Join(Environment.NewLine,recycleWarnings),InfoBarSeverity.Warning);
+            }
+            else if(!string.IsNullOrEmpty(passwordStoreNotice))ShowMessage(T("任务已完成，但密码库未更新","Task completed, but the password manager was not updated"),passwordStoreNotice,InfoBarSeverity.Warning);
             succeeded=true;
             running=false; // Ignore progress callbacks already posted before completion.
             PersistSharedTask(T("已完成","Completed"));
@@ -259,11 +289,12 @@ public sealed partial class ShellTaskWindow:Window
         }
         finally
         {
-            running=false;secret?.SetValue(PasswordBox.PasswordProperty,"");
+            foreach(var source in readyToRecycle)source.Dispose();
+            running=false;recycling=false;secret?.SetValue(PasswordBox.PasswordProperty,"");
             CancelButton.Content=T("关闭","Close");CancelButton.IsEnabled=true;
             FolderButton.Visibility=destination!=null?Visibility.Visible:Visibility.Collapsed;
             bool autoClose=false;
-            try{autoClose=succeeded&&new ExplorerPreferencesStore().Read().AutoCloseOnSuccess;}
+            try{autoClose=succeeded&&recycleWarnings.Count==0&&new ExplorerPreferencesStore().Read().AutoCloseOnSuccess;}
             catch(Exception){/* A settings read failure keeps the result visible. */}
             await SharedTaskStore.FlushAsync();
             if(closeWhenDone||autoClose){activeDialog?.Hide();if(!windowClosed)Close();}
@@ -274,14 +305,16 @@ public sealed partial class ShellTaskWindow:Window
         if(request==null||destination==null||request.Action=="test")return;
         SharedTaskStore.Save(new SharedTask(taskId,(request.Action.StartsWith("create")?T("压缩 ","Compress "):T("解压 ","Extract "))+string.Join(", ",request.Paths.Select(System.IO.Path.GetFileName)),destination,status,Progress.Value,current,DateTime.UtcNow));
     }
-    private async Task ProcessArchiveAsync(string source,string target,IProgress<EngineProgress> progress)
+    private async Task<bool> ProcessArchiveAsync(string source,string target,IProgress<EngineProgress> progress,bool checkRecycleEligibility)
     {
         string? key=request!.Password??FindSavedPassword(source);
+        var incorrectPassword=false;
         while(true)
         {
             cancellation.Token.ThrowIfCancellationRequested();
             try
             {
+                var canRecycle=false;
                 if(request!.Action=="test")await engine.TestAsync(source,key,progress,cancellation.Token);
                 else
                 {
@@ -298,14 +331,16 @@ public sealed partial class ShellTaskWindow:Window
                         destination=actualTarget;DestinationText.Text=T("保存到：","Save to: ")+destination;
                         PersistSharedTask(StatusText.Text);
                     }
-                    await engine.ExtractAsync(source,entries,actualTarget,(ConflictPolicy)(conflict?.SelectedIndex??0),key,progress,cancellation.Token);
+                    var result=await engine.ExtractAsync(source,entries,actualTarget,(ConflictPolicy)(conflict?.SelectedIndex??0),key,progress,cancellation.Token,checkRecycleEligibility:checkRecycleEligibility);
+                    canRecycle=!incorrectPassword&&result.CanRecycleSource;
                 }
                 RememberPassword(source,key);
-                return;
+                return canRecycle;
             }
             catch(ArchivePasswordException)
             {
-                if(key!=null){ForgetPassword(source);key=null;}
+                var incorrect=key!=null;
+                if(incorrect){incorrectPassword=true;ForgetPassword(source);key=null;}
                 Progress.IsIndeterminate=true;StatusText.Text=T("等待输入密码","Waiting for password");
                 // The prompt is taller than the progress layout; grow the window so the
                 // saved-password chooser and dialog footer are not clipped.
@@ -314,7 +349,7 @@ public sealed partial class ShellTaskWindow:Window
                 var content=new StackPanel{Spacing=12};content.Children.Add(new TextBlock{Text=System.IO.Path.GetFileName(source),TextWrapping=TextWrapping.Wrap});content.Children.Add(password);
                 if(SavedPasswordPicker.Create(password) is {} savedPasswords)content.Children.Add(savedPasswords);
                 content.Children.Add(new TextBlock{Text=T("密码验证成功后会加密保存在此 Windows 用户下，可在设置 → 密码管理中查看或删除。","After validation, the password is encrypted for this Windows user. Manage it in Settings → Password manager."),TextWrapping=TextWrapping.Wrap});
-                if(key!=null)content.Children.Add(new TextBlock{Text=T("密码不正确，请重新输入。","Incorrect password. Try again."),TextWrapping=TextWrapping.Wrap});
+                if(incorrect)content.Children.Add(new TextBlock{Text=T("密码不正确，请重新输入。","Incorrect password. Try again."),TextWrapping=TextWrapping.Wrap});
                 var dialog=CreateDialog(T("输入密码","Enter Password"),content,T("继续","Continue"));
                 dialog.Opened+=(_,_)=>password.Focus(FocusState.Programmatic);
                 try
@@ -371,7 +406,7 @@ public sealed partial class ShellTaskWindow:Window
     private async Task<bool> ConfirmAsync(string title,string text,string primary)=>await ShowDialogAsync(CreateDialog(title,new TextBlock{Text=text,TextWrapping=TextWrapping.Wrap},primary))==ContentDialogResult.Primary;
     private async Task CancelAsync(bool exit)
     {
-        if(!running){Close();return;}if(closingDialog)return;closingDialog=true;
+        if(!running){Close();return;}if(closingDialog||recycling)return;closingDialog=true;
         try
         {
             if(activeDialog!=null){closeWhenDone=exit;activeDialog.Hide();return;}

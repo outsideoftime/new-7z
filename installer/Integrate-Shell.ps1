@@ -86,6 +86,28 @@ function Notify-Explorer {
  if(!('New7z.ShellNotify' -as [type])){Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; namespace New7z { public static class ShellNotify { [DllImport("shell32.dll")] public static extern void SHChangeNotify(uint e,uint f,IntPtr a,IntPtr b); } }'}
  [New7z.ShellNotify]::SHChangeNotify(0x08000000,0x1000,[IntPtr]::Zero,[IntPtr]::Zero)
 }
+function Read-MenuPreference {
+ $profile=[Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)
+ if($profile){
+  $path=Join-Path $profile '.new7z-shared\explorer.json'
+  try{
+   $file=Get-Item -LiteralPath $path -ErrorAction Stop
+   if(!$file.PSIsContainer -and $file.Length -le 4096 -and !($file.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+    $settings=Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    if(($settings.MenuEnabled -is [int] -or $settings.MenuEnabled -is [long]) -and $settings.MenuEnabled -in 0,1 -and
+       ($settings.Commands -is [int] -or $settings.Commands -is [long]) -and
+       ($settings.CommandsVersion -is [int] -or $settings.CommandsVersion -is [long]) -and
+       ($settings.AutoCloseOnSuccess -is [int] -or $settings.AutoCloseOnSuccess -is [long]) -and $settings.AutoCloseOnSuccess -in 0,1 -and
+       ($null -eq $settings.Language -or $settings.Language -cin 'en','zh')){
+     return $settings.MenuEnabled -eq 1
+    }
+   }
+  }catch{}
+ }
+ $key=$classes.OpenSubKey('Software\New7z\Explorer')
+ if(!$key){return $true}
+ try{return $key.GetValue('MenuEnabled',1) -ne 0}finally{$key.Dispose()}
+}
 # Mirrors ExplorerPreferences.cs: remove only the block entry New7z itself wrote.
 function Restore-WindowsCompressMenu {
  $preferences=$classes.OpenSubKey('Software\New7z\Explorer',$true)
@@ -219,13 +241,15 @@ try{
  if((!(Owned-Path $RuntimeDirectory) -and $RuntimeDirectory -ne $InstallRoot) -or !(Test-Path -LiteralPath "$RuntimeDirectory/New7z.App.exe")){throw 'Invalid application runtime directory.'}
  if($Action -eq 'Associate'){Register-Associations;Notify-Explorer;exit 0}
  if($Action -eq 'Repair'){
+  $previousState=$null
+  if(Test-Path -LiteralPath $statePath){$previousState=Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json}
   if(!$PSBoundParameters.ContainsKey('EnableMenu')){
-   $preferences=$classes.OpenSubKey('Software\New7z\Explorer')
-   if($preferences){try{$EnableMenu=if($preferences.GetValue('MenuEnabled',1) -eq 0){'0'}else{'1'}}finally{$preferences.Dispose()}}
+   # Hidden menus can stay registered. Explorer checks the preference as each menu opens.
+   $EnableMenu=if((Read-MenuPreference) -or $previousState.MenuMode -in 'modern','classic'){'1'}else{'0'}
   }
   if(!$PSBoundParameters.ContainsKey('EnableAssociations')){
    $EnableAssociations='0'
-   if(Test-Path -LiteralPath $statePath){$previousState=Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json;if($previousState.AssociationsRegistered){$EnableAssociations='1'}}
+   if($previousState.AssociationsRegistered){$EnableAssociations='1'}
   }
  }
  $mode='disabled';$modernError=$null

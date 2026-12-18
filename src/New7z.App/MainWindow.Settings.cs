@@ -45,6 +45,35 @@ public sealed partial class MainWindow
         Refresh();panel.Children.Add(Card(section));
     }
 
+    private void AddExtractionSettings(StackPanel panel)
+    {
+        var section=Stack(12);
+        section.Children.Add(Text(T("解压","Extraction"),18,true));
+        var recycle=new ToggleSwitch
+        {
+            Header=T("完整解压后将原压缩包移到回收站","Move source archive to the Recycle Bin after complete extraction"),
+            IsOn=settings.RecycleArchiveAfterExtraction,OnContent=T("开启","On"),OffContent=T("关闭","Off")
+        };
+        recycle.Toggled+=(_,_)=>
+        {
+            var previous=settings.RecycleArchiveAfterExtraction;
+            if(previous==recycle.IsOn)return;
+            settings.RecycleArchiveAfterExtraction=recycle.IsOn;
+            try{settings.Save();}
+            catch(Exception ex)
+            {
+                settings.RecycleArchiveAfterExtraction=previous;
+                recycle.IsOn=previous;
+                Notify(ex.Message,InfoBarSeverity.Error);
+            }
+        };
+        section.Children.Add(recycle);
+        section.Children.Add(Text(T(
+            "适用于全部解压、批量解压和资源管理器中的整包解压。解压失败、取消、密码错误、跳过条目或解压分卷时保留原包。",
+            "Applies to Extract all, batch extraction, and full extraction from Explorer. The source stays if extraction fails, is cancelled, encounters an incorrect password, skips any entries, or uses a split archive."),12));
+        panel.Children.Add(Card(section));
+    }
+
     private void AddCompressionSettings(StackPanel panel)
     {
         var formats=new[]{"7z","zip","tar","zst","lz4"};
@@ -75,7 +104,7 @@ public sealed partial class MainWindow
     }
     private void AddExplorerSettings(StackPanel panel)
     {
-        var store=new ExplorerPreferencesStore();ExplorerPreferences saved;
+        var store=new ExplorerPreferencesStore(!AppEnvironment.IsStoreBuild);ExplorerPreferences saved;
         try{saved=store.Read();}
         catch(Exception ex){panel.Children.Add(Card(Text(T("无法读取右键菜单设置：","Cannot read the Explorer menu settings: ")+ex.Message)));return;}
         var section=Stack(14);section.Children.Add(Text(T("资源管理器右键菜单","Explorer context menu"),18,true));
@@ -91,6 +120,7 @@ public sealed partial class MainWindow
         {
             var box=new CheckBox{Content=label,IsChecked=saved.Commands.HasFlag(flag)};commands.Children.Add(box);choices.Add((flag,box));
         }
+        var editableCommands=choices.Aggregate(ExplorerCommands.None,(value,item)=>value|item.Flag);
         var save=Button(T("应用菜单设置","Apply menu settings"),(_,_)=>{} ,true);section.Children.Add(save);
         var repair=Button(T("修复右键菜单注册","Repair menu registration"),(_,_)=>{});if(!AppEnvironment.IsPackaged)section.Children.Add(repair);
         var feedback=new InfoBar{IsOpen=false,IsClosable=false};section.Children.Add(feedback);
@@ -110,7 +140,7 @@ public sealed partial class MainWindow
         {
             foreach(var item in choices)item.Box.IsEnabled=enabled.IsOn;
             var mask=choices.Aggregate(ExplorerCommands.None,(value,item)=>item.Box.IsChecked==true?value|item.Flag:value);
-            save.IsEnabled=!applying&&(enabled.IsOn!=saved.MenuEnabled||mask!=saved.Commands);
+            save.IsEnabled=!applying&&(enabled.IsOn!=saved.MenuEnabled||mask!=(saved.Commands&editableCommands));
         }
         enabled.Toggled+=(_,_)=>UpdateDirty();foreach(var item in choices){item.Box.Checked+=(_,_)=>UpdateDirty();item.Box.Unchecked+=(_,_)=>UpdateDirty();}
         save.Click+=(_,_)=>
@@ -121,7 +151,7 @@ public sealed partial class MainWindow
                 var mask=choices.Aggregate(ExplorerCommands.None,(value,item)=>item.Box.IsChecked==true?value|item.Flag:value);
                 if(enabled.IsOn&&mask==ExplorerCommands.None)throw new IOException(T("请至少勾选一个命令，或关闭 New7z 右键菜单。","Select at least one command, or turn the New7z menu off."));
                 // Preserve a popup policy that may have been changed in another window.
-                var updated=store.Read() with{MenuEnabled=enabled.IsOn,Commands=mask};store.Save(updated);saved=updated;
+                saved=store.Update(current=>current with{MenuEnabled=enabled.IsOn,Commands=(current.Commands&~editableCommands)|mask});
                 feedback.Severity=InfoBarSeverity.Success;feedback.Title=T("菜单设置已保存","Menu settings saved");feedback.Message=T("下次打开右键菜单时生效，部分窗口可能需要重新打开。","Takes effect the next time the menu opens; some windows may need to be reopened.");
             }
             catch(Exception ex){feedback.Severity=InfoBarSeverity.Error;feedback.Title=T("未能应用菜单设置","Could not apply the menu settings");feedback.Message=ex.Message;}
@@ -133,7 +163,7 @@ public sealed partial class MainWindow
             if(restoring)return;
             try
             {
-                var current=store.Read() with{AutoCloseOnSuccess=closeMode.SelectedIndex==1};store.Save(current);saved=saved with{AutoCloseOnSuccess=current.AutoCloseOnSuccess};
+                var current=store.Update(previous=>previous with{AutoCloseOnSuccess=closeMode.SelectedIndex==1});saved=saved with{AutoCloseOnSuccess=current.AutoCloseOnSuccess};
                 popupFeedback.Severity=InfoBarSeverity.Success;popupFeedback.Title=T("关闭方式已保存","Close behavior saved");popupFeedback.Message=current.AutoCloseOnSuccess?T("成功后自动关闭；失败和取消时保留。","Closes after success; failed and cancelled tasks stay open."):T("任务结束后保留窗口，由你手动关闭。","The window stays open after a task so you can close it yourself.");
             }
             catch(Exception ex)

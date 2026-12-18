@@ -8,8 +8,9 @@ namespace New7z.App;
 // Explorer only uses these icons when New7z is the default handler for the format.
 internal static class ExplorerIcons
 {
-    private static readonly string[] Formats=["7z","zip","rar","tar","gz","bz2","xz","iso"];
     private static readonly SemaphoreSlim Gate=new(1,1);
+
+    internal static string ArtworkName(string extension)=>extension=="lha"?"lzh":extension;
 
     internal static Task<bool> ApplyAsync(string theme,IReadOnlyDictionary<string,string> customIcons)=>
         ApplyAsync(theme,new Dictionary<string,string>(customIcons,StringComparer.OrdinalIgnoreCase),Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),Registry.CurrentUser);
@@ -48,17 +49,22 @@ internal static class ExplorerIcons
             if(classes==null)return false;
             var executable=Path.Combine(appDirectory,"New7z.App.exe");
             var applied=false;
-            foreach(var ext in Formats)
+            var formatFolder=Path.Combine(appDirectory,"Assets","Formats");
+            var formats=Directory.Exists(formatFolder)?Directory.EnumerateFiles(formatFolder,"*.ico"):Enumerable.Empty<string>();
+            foreach(var defaultIconPath in formats)
             {
+                var ext=Path.GetFileNameWithoutExtension(defaultIconPath);
                 using var prog=classes.OpenSubKey("New7z."+ext,true);
                 if(prog==null)continue;
                 if(!OwnedBy(prog,installRoot))continue;
-                var hasCustom=customIcons.TryGetValue(ext,out var custom)&&File.Exists(custom);
-                var icon=hasCustom
-                    ? await CustomFormatIcon.CreateAsync(custom!)
-                    : theme=="animals"
-                    ? Path.Combine(appDirectory,"Assets","Formats","Animals",ext+".ico")
-                    : Path.Combine(appDirectory,"Assets","Formats",ext+".ico");
+                var hasCustom=customIcons.TryGetValue(ArtworkName(ext),out var custom)&&File.Exists(custom);
+                var icon=defaultIconPath;
+                if(hasCustom)icon=await CustomFormatIcon.CreateAsync(custom!);
+                else if(theme=="animals")
+                {
+                    var animalIcon=Path.Combine(formatFolder,"Animals",ext+".ico");
+                    if(File.Exists(animalIcon))icon=animalIcon;
+                }
                 if(!File.Exists(icon))continue;
                 using(var defaultIcon=prog.CreateSubKey("DefaultIcon"))defaultIcon.SetValue("",hasCustom?"\""+icon+"\",0":icon);
                 // The installer can leave an older runtime path after an upgrade; repair it here too.

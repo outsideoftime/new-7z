@@ -1,5 +1,5 @@
 #ifndef AppVersion
- #define AppVersion "1.0.17"
+ #define AppVersion "1.0.18"
 #endif
 #ifndef BuildId
  #error BuildId is required
@@ -98,17 +98,34 @@ function CreateFileW(FileName: String; Access, Share, Security, Creation, Flags,
   external 'CreateFileW@kernel32.dll stdcall';
 function CloseHandle(Handle: THandle): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
-var ActivityHandle: THandle;
+var ActivityHandle, SharedActivityHandle: THandle;
+
+function OpenActivity(const Folder: String): THandle;
+begin
+  Result := 0;
+  if not ForceDirectories(Folder) then exit;
+  Result := CreateFileW(Folder + '\activity.lock', $C0000000, 0, 0, 4, $80, 0);
+  if Result = THandle(-1) then Result := 0;
+end;
+
+procedure ReleaseActivity;
+begin
+  if SharedActivityHandle <> 0 then begin CloseHandle(SharedActivityHandle); SharedActivityHandle := 0; end;
+  if ActivityHandle <> 0 then begin CloseHandle(ActivityHandle); ActivityHandle := 0; end;
+end;
 
 function AcquireActivity: Boolean;
-var Folder: String;
+var Profile: String;
 begin
-  if (ActivityHandle <> 0) and (ActivityHandle <> THandle(-1)) then begin Result := True; exit; end;
-  Folder := ExpandConstant('{localappdata}\New7z');
-  if not ForceDirectories(Folder) then begin Result := False; exit; end;
-  ActivityHandle := CreateFileW(Folder + '\activity.lock', $C0000000, 0, 0, 4, $80, 0);
-  Result := ActivityHandle <> THandle(-1);
-  if not Result then ActivityHandle := 0;
+  if SharedActivityHandle <> 0 then begin Result := True; exit; end;
+  Result := False;
+  Profile := GetEnv('USERPROFILE');
+  if Profile = '' then exit;
+  ActivityHandle := OpenActivity(ExpandConstant('{localappdata}\New7z'));
+  if ActivityHandle = 0 then exit;
+  SharedActivityHandle := OpenActivity(AddBackslash(Profile) + '.new7z-shared');
+  Result := SharedActivityHandle <> 0;
+  if not Result then ReleaseActivity;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -122,7 +139,7 @@ end;
 
 procedure DeinitializeSetup;
 begin
-  if ActivityHandle <> 0 then begin CloseHandle(ActivityHandle); ActivityHandle := 0; end;
+  ReleaseActivity;
 end;
 
 function InitializeUninstall: Boolean;
@@ -136,7 +153,7 @@ end;
 
 procedure DeinitializeUninstall;
 begin
-  if ActivityHandle <> 0 then begin CloseHandle(ActivityHandle); ActivityHandle := 0; end;
+  ReleaseActivity;
 end;
 
 procedure ScheduleDelete(const FileName: String);

@@ -19,7 +19,7 @@
 
   <Properties>
     <DisplayName>New7z</DisplayName>
-    <PublisherDisplayName>Seven</PublisherDisplayName>
+    <PublisherDisplayName>王国梁</PublisherDisplayName>
     <Logo>Assets\Store\StoreLogo.png</Logo>
 
   </Properties>
@@ -341,6 +341,7 @@
     <rescap:Capability Name="runFullTrust" />
   </Capabilities>
 </Package>
+
 
 
 

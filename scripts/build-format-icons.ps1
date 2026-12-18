@@ -1,4 +1,6 @@
-﻿$ErrorActionPreference='Stop'
+﻿param([switch]$Additional)
+
+$ErrorActionPreference='Stop'
 # Regenerates Assets/Formats icons from the format icon sheet. Requires Windows PowerShell 5.1;
 # System.Drawing becomes a compile reference there, while PowerShell 7 needs extra assemblies.
 Add-Type -AssemblyName System.Drawing
@@ -58,7 +60,7 @@ public static class FormatIconExtractor
         }
     }
 
-    public static byte[] Extract(string input, int x, int y, int w, int h, double padding, int size)
+    public static byte[] Extract(string input, int x, int y, int w, int h, double padding, int size, Rectangle? tile = null)
     {
         using (var source = new Bitmap(input))
         {
@@ -68,6 +70,43 @@ public static class FormatIconExtractor
             int side = content + (int)Math.Round(content * padding) * 2;
             int cx = x + w / 2, cy = y + h / 2;
             int x0 = cx - side / 2, y0 = cy - side / 2;
+            Rectangle bounds = tile ?? new Rectangle(0, 0, source.Width, source.Height);
+            var alphaMap = new double[side * side];
+            var colors = new Color[alphaMap.Length];
+            double low = tile.HasValue ? 16 : 26, high = tile.HasValue ? 52 : 78;
+            for (int j = 0; j < side; j++)
+                for (int i = 0; i < side; i++)
+                {
+                    int sx = x0 + i, sy = y0 + j;
+                    if (!bounds.Contains(sx, sy)) continue;
+                    Color c = colors[j * side + i] = source.GetPixel(sx, sy);
+                    double dr = c.R - r, dg = c.G - g, db = c.B - b;
+                    alphaMap[j * side + i] = Math.Max(0, Math.Min(1,
+                        (Math.Sqrt(dr * dr + dg * dg + db * db) - low) / (high - low)));
+                }
+            // Keep dark details inside the icon opaque. Only remove background connected to the exterior.
+            if (tile.HasValue)
+            {
+                var outside = new bool[alphaMap.Length];
+                var queue = new Queue<int>();
+                for (int i = 0; i < side; i++)
+                {
+                    VisitBackground(i, alphaMap, outside, queue);
+                    VisitBackground((side - 1) * side + i, alphaMap, outside, queue);
+                    VisitBackground(i * side, alphaMap, outside, queue);
+                    VisitBackground(i * side + side - 1, alphaMap, outside, queue);
+                }
+                while (queue.Count > 0)
+                {
+                    int p = queue.Dequeue();
+                    if (p % side > 0) VisitBackground(p - 1, alphaMap, outside, queue);
+                    if (p % side < side - 1) VisitBackground(p + 1, alphaMap, outside, queue);
+                    if (p >= side) VisitBackground(p - side, alphaMap, outside, queue);
+                    if (p < alphaMap.Length - side) VisitBackground(p + side, alphaMap, outside, queue);
+                }
+                for (int p = 0; p < alphaMap.Length; p++)
+                    if (!outside[p]) alphaMap[p] = 1;
+            }
             using (var square = new Bitmap(side, side, PixelFormat.Format32bppArgb))
             {
                 var data = square.LockBits(new Rectangle(0, 0, side, side), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
@@ -75,14 +114,10 @@ public static class FormatIconExtractor
                 for (int j = 0; j < side; j++)
                     for (int i = 0; i < side; i++)
                     {
-                        int sx = x0 + i, sy = y0 + j;
                         int p = j * data.Stride + i * 4;
-                        if (sx < 0 || sy < 0 || sx >= source.Width || sy >= source.Height) continue;
-                        Color c = source.GetPixel(sx, sy);
-                        double dr = c.R - r, dg = c.G - g, db = c.B - b;
-                        double alpha = (Math.Sqrt(dr * dr + dg * dg + db * db) - 26) / (78 - 26);
+                        double alpha = alphaMap[j * side + i];
                         if (alpha <= 0) continue;
-                        if (alpha > 1) alpha = 1;
+                        Color c = colors[j * side + i];
                         pixels[p] = (byte)Clamp((c.B - b * (1 - alpha)) / alpha);
                         pixels[p + 1] = (byte)Clamp((c.G - g * (1 - alpha)) / alpha);
                         pixels[p + 2] = (byte)Clamp((c.R - r * (1 - alpha)) / alpha);
@@ -104,6 +139,31 @@ public static class FormatIconExtractor
                 }
             }
         }
+    }
+
+    private static void VisitBackground(int p, double[] alpha, bool[] outside, Queue<int> queue)
+    {
+        if (outside[p] || alpha[p] == 1) return;
+        outside[p] = true;
+        queue.Enqueue(p);
+    }
+
+    public static int[] TileBounds(Bitmap bitmap, Rectangle tile)
+    {
+        Color background = bitmap.GetPixel(tile.Left, tile.Top);
+        int left = tile.Right, top = tile.Bottom, right = tile.Left, bottom = tile.Top;
+        for (int y = tile.Top; y < tile.Bottom; y++)
+            for (int x = tile.Left; x < tile.Right; x++)
+            {
+                Color color = bitmap.GetPixel(x, y);
+                int r = color.R - background.R, g = color.G - background.G, b = color.B - background.B;
+                if (r * r + g * g + b * b <= 48 * 48) continue;
+                left = Math.Min(left, x); top = Math.Min(top, y);
+                right = Math.Max(right, x); bottom = Math.Max(bottom, y);
+            }
+        if (right <= left || bottom <= top)
+            throw new InvalidDataException("No icon found in tile " + tile);
+        return new int[] { left, top, right - left + 1, bottom - top + 1 };
     }
 
     private static double Clamp(double v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
@@ -146,27 +206,16 @@ public static class FormatIconExtractor
 '@ -ReferencedAssemblies ([System.Drawing.Bitmap].Assembly.Location)
 
 $projectRoot=Split-Path $PSScriptRoot -Parent
-$collection=Join-Path $projectRoot '图标/流畅渐变压缩文件图标合集.png'
 $folder=Join-Path $projectRoot 'src/New7z.App/Assets/Formats'
 New-Item -ItemType Directory -Path $folder -Force | Out-Null
 
-$boxes=[FormatIconExtractor]::FindIcons($collection)
-if($boxes.Count -lt 10){throw "Format icon sheet has $($boxes.Count) tiles; expected at least 10."}
-$largest=$boxes[0]
-$grid=@($boxes[1..9] | Sort-Object { [int]($_[1]/200) }, { $_[0] })
-# Tiles map to the 3x3 grid in row-major order (left to right, top to bottom).
-$names=@('7z','rar','tar','gz','bz2','xz','iso','zst','xar')
-$map=@{ zip=$largest }
-for($i=0;$i -lt $names.Count;$i++){$map[$names[$i]]=$grid[$i]}
-$supported=@('7z','zip','rar','tar','gz','bz2','xz','iso')
-
-foreach($name in $supported){
- $box=$map[$name]
+function Save-FormatIcon([string]$source,[string]$destination,[string]$name,[int[]]$box,$tile){
  if($null -eq $box){throw "Format icon $name was not found in the sheet."}
- $png=[FormatIconExtractor]::Extract($collection,$box[0],$box[1],$box[2],$box[3],0.06,256)
- $uiPng=[FormatIconExtractor]::Extract($collection,$box[0],$box[1],$box[2],$box[3],0.06,128)
- [IO.File]::WriteAllBytes((Join-Path $folder "$name.png"),$uiPng)
- $image=[Drawing.Image]::FromStream([IO.MemoryStream]::new($png))
+ $png=[FormatIconExtractor]::Extract($source,$box[0],$box[1],$box[2],$box[3],0.06,256,$tile)
+ $uiPng=[FormatIconExtractor]::Extract($source,$box[0],$box[1],$box[2],$box[3],0.06,128,$tile)
+ [IO.File]::WriteAllBytes((Join-Path $destination "$name.png"),$uiPng)
+ $sourceStream=[IO.MemoryStream]::new($png)
+ $image=[Drawing.Image]::FromStream($sourceStream)
  try {
   $frames=@(foreach($size in @(16,24,32,48,64,128,256)){
    $bitmap=[Drawing.Bitmap]::new($size,$size)
@@ -180,7 +229,7 @@ foreach($name in $supported){
     [pscustomobject]@{Size=$size;Bytes=$buffer.ToArray()}
    } finally {$buffer.Dispose();$graphics.Dispose();$bitmap.Dispose()}
   })
-  $path=Join-Path $folder "$name.ico"
+  $path=Join-Path $destination "$name.ico"
   $writer=[IO.BinaryWriter]::new([IO.File]::Create($path))
   try {
    $writer.Write([uint16]0);$writer.Write([uint16]1);$writer.Write([uint16]$frames.Count)
@@ -194,6 +243,59 @@ foreach($name in $supported){
    }
    foreach($entry in $frames){$writer.Write([byte[]]$entry.Bytes)}
   } finally {$writer.Dispose()}
- } finally {$image.Dispose()}
+ } finally {$image.Dispose();$sourceStream.Dispose()}
  Write-Host "Generated format icon $name.ico"
+}
+
+function Save-Sheet([string]$source,[string]$destination,[int[]]$columns,[int[]]$rows,[string[]]$names){
+ $width=$columns.Count-1
+ if($names.Count -ne $width*($rows.Count-1)){throw "Invalid tile map for $source"}
+ $source=Join-Path $projectRoot $source
+ $sheet=[Drawing.Bitmap]::new($source)
+ try {
+  for($row=0;$row -lt $rows.Count-1;$row++){
+   for($column=0;$column -lt $width;$column++){
+    $tile=[Drawing.Rectangle]::FromLTRB($columns[$column],$rows[$row],$columns[$column+1],$rows[$row+1])
+    $box=[FormatIconExtractor]::TileBounds($sheet,$tile)
+    Save-FormatIcon $source $destination $names[$row*$width+$column] $box $tile
+   }
+  }
+ }finally{$sheet.Dispose()}
+ # LZH and LHA share the artwork. The standalone installer looks up an ICO for each extension.
+ if($names -contains 'lzh'){Copy-Item -LiteralPath (Join-Path $destination 'lzh.ico') -Destination (Join-Path $destination 'lha.ico') -Force}
+}
+
+if($Additional){
+ $animals=Join-Path $folder 'Animals'
+ New-Item -ItemType Directory -Path $animals -Force | Out-Null
+ Save-Sheet '图标/基础图标/多彩压缩格式图标网格.png' $folder `
+  @(22,200,365,530,690,853,1018,1179,1340,1521) @(52,284,500,716,970) `
+  @('lzma','lzma86','wim','apfs','ar','arj','cab','chm','cpio',
+    'cramfs','dmg','ext','fat','gpt','hfs','ihex','lzh','mbr',
+    'msi','nsis','ntfs','qcow2','rpm','squashfs','udf','uefi','vdi',
+    'vhd','vhdx','vmdk','xar','z','zst','zstd','tzst','lz4')
+ Save-Sheet '图标/动物图标/可爱动物压缩文件图标合集-1.png' $animals `
+  @(122,471,821,1174,1523,1875) @(16,389,785) `
+  @('lzma','lzma86','wim','apfs','ar','arj','cab','chm','cpio','cramfs')
+ Save-Sheet '图标/动物图标/可爱动物压缩文件图标网格-2.png' $animals `
+  @(131,475,819,1164,1510,1860) @(13,383,784) `
+  @('dmg','ext','fat','gpt','hfs','ihex','lzh','mbr','msi','nsis')
+ Save-Sheet '图标/动物图标/可爱动物文件格式图标合集-3.png' $animals `
+  @(140,484,828,1171,1515,1860) @(10,390,786) `
+  @('ntfs','qcow2','rpm','squashfs','udf','uefi','vdi','vhd','vhdx','vmdk')
+ Save-Sheet '图标/动物图标/六款萌趣动物拉链文件图标-4.png' $animals `
+  @(55,369,683,995,1308,1617,1938) @(176,632) `
+  @('xar','z','zst','zstd','tzst','lz4')
+ return
+}
+
+$collection=Join-Path $projectRoot '图标/流畅渐变压缩文件图标合集.png'
+$boxes=[FormatIconExtractor]::FindIcons($collection)
+if($boxes.Count -lt 10){throw "Format icon sheet has $($boxes.Count) tiles; expected at least 10."}
+$grid=@($boxes[1..9] | Sort-Object { [int]($_[1]/200) }, { $_[0] })
+$names=@('7z','rar','tar','gz','bz2','xz','iso','zst','xar')
+$map=@{ zip=$boxes[0] }
+for($i=0;$i -lt $names.Count;$i++){$map[$names[$i]]=$grid[$i]}
+foreach($name in @('7z','zip','rar','tar','gz','bz2','xz','iso')){
+ Save-FormatIcon $collection $folder $name $map[$name] $null
 }

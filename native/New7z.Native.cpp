@@ -40,6 +40,81 @@ static void traceDrag(const wchar_t* event,DWORD value) noexcept{try{if(dragDiag
  ULONG STDMETHODCALLTYPE AddRef() noexcept override{return ++refs;} \
  ULONG STDMETHODCALLTYPE Release() noexcept override{auto n=--refs;if(!n)delete this;return n;}
 template<class T>struct Ptr{T* p=nullptr;~Ptr(){if(p)p->Release();}T* operator->()const{return p;}T** out(){return &p;}};
+class RecycleOnlySink final:public IFileOperationProgressSink {
+  HANDLE source;
+  int (__cdecl *isCancelled)();
+public:
+  RecycleOnlySink(HANDLE handle,int (__cdecl *cancel)()):source(handle),isCancelled(cancel){}
+  bool recycled=false;
+  REFS
+  METHOD(QueryInterface,(REFIID iid,void** out)){
+    *out=nullptr;
+    if(iid!=IID_IUnknown&&iid!=__uuidof(IFileOperationProgressSink))return E_NOINTERFACE;
+    *out=static_cast<IFileOperationProgressSink*>(this);AddRef();return S_OK;
+  }
+  METHOD(StartOperations,()){return S_OK;}
+  METHOD(FinishOperations,(HRESULT)){return S_OK;}
+  METHOD(PreRenameItem,(DWORD,IShellItem*,LPCWSTR)){return S_OK;}
+  METHOD(PostRenameItem,(DWORD,IShellItem*,LPCWSTR,HRESULT,IShellItem*)){return S_OK;}
+  METHOD(PreMoveItem,(DWORD,IShellItem*,IShellItem*,LPCWSTR)){return S_OK;}
+  METHOD(PostMoveItem,(DWORD,IShellItem*,IShellItem*,LPCWSTR,HRESULT,IShellItem*)){return S_OK;}
+  METHOD(PreCopyItem,(DWORD,IShellItem*,IShellItem*,LPCWSTR)){return S_OK;}
+  METHOD(PostCopyItem,(DWORD,IShellItem*,IShellItem*,LPCWSTR,HRESULT,IShellItem*)){return S_OK;}
+  METHOD(PreDeleteItem,(DWORD flags,IShellItem* item)){
+    if(!item||isCancelled()||!(flags&TSF_DELETE_RECYCLE_IF_POSSIBLE))return E_ABORT;
+    PWSTR path=nullptr;
+    if(FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&path)))return E_ABORT;
+    const HANDLE current=CreateFileW(path,FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+      nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    CoTaskMemFree(path);
+    if(current==INVALID_HANDLE_VALUE)return E_ABORT;
+    BY_HANDLE_FILE_INFORMATION original{},selected{};
+    const bool same=GetFileInformationByHandle(source,&original)&&GetFileInformationByHandle(current,&selected)&&
+      !(selected.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))&&
+      (original.nFileIndexHigh||original.nFileIndexLow)&&original.dwVolumeSerialNumber==selected.dwVolumeSerialNumber&&
+      original.nFileIndexHigh==selected.nFileIndexHigh&&original.nFileIndexLow==selected.nFileIndexLow;
+    CloseHandle(current);
+    return same&&!isCancelled()?S_OK:E_ABORT;
+  }
+  METHOD(PostDeleteItem,(DWORD flags,IShellItem*,HRESULT result,IShellItem* destination)){
+    recycled=(flags&TSF_DELETE_RECYCLE_IF_POSSIBLE)&&SUCCEEDED(result)&&destination;
+    return S_OK;
+  }
+  METHOD(PreNewItem,(DWORD,IShellItem*,LPCWSTR)){return S_OK;}
+  METHOD(PostNewItem,(DWORD,IShellItem*,LPCWSTR,LPCWSTR,DWORD,HRESULT,IShellItem*)){return S_OK;}
+  METHOD(UpdateProgress,(UINT,UINT)){return S_OK;}
+  METHOD(ResetTimer,()){return S_OK;}
+  METHOD(PauseTimer,()){return S_OK;}
+  METHOD(ResumeTimer,()){return S_OK;}
+};
+API int __cdecl NzRecycleArchive(const wchar_t* path,HANDLE source,int (__cdecl *isCancelled)()){
+  const HRESULT initialized=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+  if(FAILED(initialized))return initialized;
+  struct UninitializeApartment{~UninitializeApartment(){CoUninitialize();}} uninitialize;
+  Ptr<IFileOperation> operation;
+  HRESULT hr=CoCreateInstance(__uuidof(FileOperation),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(operation.out()));
+  if(FAILED(hr))return hr;
+  hr=operation->SetOperationFlags(FOF_SILENT|FOF_NOERRORUI|FOF_NOCONFIRMATION|
+    FOFX_RECYCLEONDELETE|FOFX_EARLYFAILURE|FOFX_ADDUNDORECORD);
+  if(FAILED(hr))return hr;
+  Ptr<IShellItem> item;
+  hr=SHCreateItemFromParsingName(path,nullptr,IID_PPV_ARGS(item.out()));
+  if(FAILED(hr))return hr;
+  // Capture the original Shell item ID while the archive is still in its folder.
+  PIDLIST_ABSOLUTE sourceId=nullptr;
+  SHGetIDListFromObject(item.p,&sourceId);
+  const std::unique_ptr<ITEMIDLIST_ABSOLUTE,decltype(&CoTaskMemFree)> originalItem(sourceId,CoTaskMemFree);
+  Ptr<RecycleOnlySink> sink;sink.p=new(std::nothrow) RecycleOnlySink(source,isCancelled);
+  if(!sink.p)return E_OUTOFMEMORY;
+  if(FAILED(hr=operation->DeleteItem(item.p,sink.p)))return hr;
+  if(FAILED(hr=operation->PerformOperations()))return hr;
+  BOOL aborted=FALSE;
+  if(FAILED(hr=operation->GetAnyOperationsAborted(&aborted)))return hr;
+  if(aborted||!sink->recycled)return E_ABORT;
+  if(originalItem)SHChangeNotify(SHCNE_DELETE,SHCNF_IDLIST|SHCNF_FLUSH,originalItem.get(),nullptr);
+  else SHChangeNotify(SHCNE_DELETE,SHCNF_PATHW|SHCNF_FLUSH,path,nullptr);
+  return S_OK;
+}
 struct Variant{PROPVARIANT v{};~Variant(){PropVariantClear(&v);}};
 struct Status {
   Progress progress;void* context;std::wstring password;UInt64 total=0;bool passwordAsked=false;
@@ -598,13 +673,14 @@ static int testEntry(const wchar_t* path,const wchar_t* password,UInt32 index,Pr
   }catch(...){return E_OUTOFMEMORY;}
 }
 static int extractOne(const wchar_t* path,const wchar_t* password,UInt32 index,const wchar_t* output,UInt64 limit,unsigned char** data,UInt64* size,Progress progress,void* ctx,const wchar_t* expected){if(data)*data=nullptr;if(size)*size=0;try{Archive a(password,progress,ctx);HRESULT hr=a.open(path);if(FAILED(hr))return hr;if(!matchesArchiveName(a.archive.p,index,expected))return HRESULT(0x80040205);if(archiveLink(a.archive.p,index))return E_INVALIDARG;Variant property;a.archive->GetProperty(index,kpidSize,&property.v);if(number(property.v)>limit)return SizeLimit;Ptr<Output> stream;stream.p=new Output(output,limit);if(!stream->valid())return HRESULT_FROM_WIN32(GetLastError());Ptr<ExtractCallback> callback;callback.p=new ExtractCallback(a.status,stream.p);hr=a.archive->Extract(&index,1,0,callback.p);if(FAILED(hr))return a.status.passwordAsked&&hr!=E_ABORT?PasswordRequired:hr;if(FAILED(callback->result))return callback->result;if(!output&&data&&size){*size=stream->bytes.size();*data=static_cast<unsigned char*>(CoTaskMemAlloc(size_t(*size?*size:1)));if(!*data)return E_OUTOFMEMORY;if(*size)memcpy(*data,stream->bytes.data(),size_t(*size));}return S_OK;}catch(...){return E_OUTOFMEMORY;}}
-static int extractBatch(const wchar_t* path,const wchar_t* password,const UInt32* indices,const wchar_t* const* outputs,const UInt64* limits,UInt32 count,ExtractItem itemCallback,Progress progress,void* ctx,const wchar_t* const* expected){
+static int extractBatch(const wchar_t* path,const wchar_t* password,const UInt32* indices,const wchar_t* const* outputs,const UInt64* limits,UInt32 count,ExtractItem itemCallback,Progress progress,void* ctx,const wchar_t* const* expected,bool checkRecycleEligibility){
   try{
-    if(!count)return S_OK;
-    if(!indices||!outputs||!limits||!itemCallback||count>1000000)return E_INVALIDARG;
+    if(!count&&!checkRecycleEligibility)return S_OK;
+    if((count&&(!indices||!outputs||!limits))||!itemCallback||count>1000000)return E_INVALIDARG;
     Archive a(password,progress,ctx);HRESULT hr=a.open(path);if(FAILED(hr))return hr;
     UInt32 itemCount=0;if(FAILED(hr=a.archive->GetNumberOfItems(&itemCount)))return hr;
-    std::unordered_map<UInt32,BatchItem> items;items.reserve(count);std::vector<UInt32> sorted(indices,indices+count);
+    std::unordered_map<UInt32,BatchItem> items;items.reserve(count);std::vector<UInt32> sorted;
+    if(count)sorted.assign(indices,indices+count);
     for(UInt32 i=0;i<count;i++){
       if(FAILED(a.status.report(0)))return E_ABORT;
       if(indices[i]>=itemCount||!outputs[i]||!*outputs[i])return E_INVALIDARG;
@@ -618,7 +694,20 @@ static int extractBatch(const wchar_t* path,const wchar_t* password,const UInt32
       UInt64 modifiedTime=time.v.vt==VT_FILETIME?(UInt64(time.v.filetime.dwHighDateTime)<<32)|time.v.filetime.dwLowDateTime:0;
       if(!items.emplace(indices[i],BatchItem{outputs[i],limits[i],modifiedTime}).second)return E_INVALIDARG;
     }
-    if(expected){a.status.total=0;if(FAILED(hr=itemCallback(UInt32(-1),2,ctx)))return hr;}
+    UInt32 recyclableItemCount=UInt32(-1);
+    if(checkRecycleEligibility){
+      Variant volume,volumeCount,errors;
+      a.archive->GetArchiveProperty(kpidIsVolume,&volume.v);
+      a.archive->GetArchiveProperty(kpidNumVolumes,&volumeCount.v);
+      a.archive->GetArchiveProperty(kpidErrorFlags,&errors.v);
+      // Keep volume sets together and retain archives with decoder-reported damage.
+      const std::wstring source(path);
+      const bool split=(source.size()>4&&source.compare(source.size()-4,4,L".001")==0)||
+        propBool(volume.v)||number(volumeCount.v)>1;
+      if(!split&&number(errors.v)==0)recyclableItemCount=itemCount;
+    }
+    if(expected||checkRecycleEligibility){a.status.total=0;if(FAILED(hr=itemCallback(recyclableItemCount,2,ctx)))return hr;}
+    if(!count)return S_OK;
     // The SDK requires ascending indices. One Extract call preserves solid decoder
     // state and avoids reopening/parsing the archive for every output file.
     std::sort(sorted.begin(),sorted.end());
@@ -631,8 +720,9 @@ static int extractBatch(const wchar_t* path,const wchar_t* password,const UInt32
 API int __cdecl NzExtract(const wchar_t* path,const wchar_t* password,UInt32 index,const wchar_t* output,UInt64 limit,unsigned char** data,UInt64* size,Progress progress,void* ctx){return extractOne(path,password,index,output,limit,data,size,progress,ctx,nullptr);}
 API int __cdecl NzExtractChecked(const wchar_t* path,const wchar_t* password,UInt32 index,const wchar_t* output,UInt64 limit,unsigned char** data,UInt64* size,Progress progress,void* ctx,const wchar_t* expected){return extractOne(path,password,index,output,limit,data,size,progress,ctx,expected);}
 API int __cdecl NzTestEntry(const wchar_t* path,const wchar_t* password,UInt32 index,Progress progress,void* ctx,const wchar_t* expected){return testEntry(path,password,index,progress,ctx,expected);}
-API int __cdecl NzExtractBatch(const wchar_t* path,const wchar_t* password,const UInt32* indices,const wchar_t* const* outputs,const UInt64* limits,UInt32 count,ExtractItem itemCallback,Progress progress,void* ctx){return extractBatch(path,password,indices,outputs,limits,count,itemCallback,progress,ctx,nullptr);}
-API int __cdecl NzExtractBatchChecked(const wchar_t* path,const wchar_t* password,const UInt32* indices,const wchar_t* const* outputs,const UInt64* limits,UInt32 count,ExtractItem itemCallback,Progress progress,void* ctx,const wchar_t* const* expected){if(count&&!expected)return E_INVALIDARG;return extractBatch(path,password,indices,outputs,limits,count,itemCallback,progress,ctx,expected);}
+API int __cdecl NzExtractBatch(const wchar_t* path,const wchar_t* password,const UInt32* indices,const wchar_t* const* outputs,const UInt64* limits,UInt32 count,ExtractItem itemCallback,Progress progress,void* ctx){return extractBatch(path,password,indices,outputs,limits,count,itemCallback,progress,ctx,nullptr,false);}
+API int __cdecl NzExtractBatchChecked(const wchar_t* path,const wchar_t* password,const UInt32* indices,const wchar_t* const* outputs,const UInt64* limits,UInt32 count,ExtractItem itemCallback,Progress progress,void* ctx,const wchar_t* const* expected){if(count&&!expected)return E_INVALIDARG;return extractBatch(path,password,indices,outputs,limits,count,itemCallback,progress,ctx,expected,false);}
+API int __cdecl NzExtractBatchForRecycle(const wchar_t* path,const wchar_t* password,const UInt32* indices,const wchar_t* const* outputs,const UInt64* limits,UInt32 count,ExtractItem itemCallback,Progress progress,void* ctx,const wchar_t* const* expected){if(count&&!expected)return E_INVALIDARG;return extractBatch(path,password,indices,outputs,limits,count,itemCallback,progress,ctx,expected,true);}
 API int __cdecl NzTest(const wchar_t* path,const wchar_t* password,Progress progress,void* ctx){try{Archive a(password,progress,ctx);HRESULT hr=a.open(path);if(FAILED(hr))return hr;Ptr<ExtractCallback> callback;callback.p=new ExtractCallback(a.status,nullptr);hr=a.archive->Extract(nullptr,UInt32(-1),1,callback.p);return FAILED(hr)?hr:callback->result;}catch(...){return E_FAIL;}}
 API int __cdecl NzCreate(const wchar_t* path,int format,int level,const wchar_t* method,const wchar_t* password,int encryptNames,const wchar_t* const* paths,const wchar_t* const* names,UInt32 count,Progress progress,void* ctx,UInt64 volumeSize){try{if(!createObject)return E_UNEXPECTED;if(volumeSize&&volumeSize<(1<<20))return E_INVALIDARG;if(format<0||format>2)return E_INVALIDARG;const BYTE handler=format==1?1:format==2?0xEE:7;GUID cls={0x23170F69,0x40C1,0x278A,{0x10,0,0,1,0x10,handler,0,0}};Ptr<IOutArchive> archive;HRESULT hr=createObject(&cls,&IID_IOutArchive,reinterpret_cast<void**>(archive.out()));if(FAILED(hr))return hr;Ptr<ISetProperties> props;if(SUCCEEDED(archive->QueryInterface(IID_ISetProperties,reinterpret_cast<void**>(props.out())))){const wchar_t* keys[4];PROPVARIANT values[4]{};UInt32 n=0;keys[n]=L"x";values[n].vt=VT_UI4;values[n].ulVal=level;n++;if(format==1&&volumeSize){keys[n]=L"cu";values[n].vt=VT_BOOL;values[n].boolVal=VARIANT_TRUE;n++;}if(format!=2&&method&&*method){keys[n]=format==1?L"m":L"0";if(format==1&&_wcsicmp(method,L"Copy")==0){values[n].vt=VT_UI4;values[n].ulVal=0;}else{values[n].vt=VT_BSTR;values[n].bstrVal=SysAllocString(method);}n++;}if(password&&*password){if(format==1){keys[n]=L"em";values[n].vt=VT_BSTR;values[n].bstrVal=SysAllocString(L"AES256");n++;}else if(format==0){keys[n]=L"he";values[n].vt=VT_BOOL;values[n].boolVal=encryptNames?VARIANT_TRUE:VARIANT_FALSE;n++;}}hr=props->SetProperties(keys,values,n);for(UInt32 i=0;i<n;i++)PropVariantClear(&values[i]);if(FAILED(hr))return hr;}Status status(password,progress,ctx);Ptr<IOutStream> output;if(volumeSize)output.p=new VolumeOutput(path,volumeSize);else{auto stream=new Output(path,UINT64_MAX);output.p=stream;if(!stream->valid())return HRESULT_FROM_WIN32(GetLastError());}Ptr<UpdateCallback> callback;callback.p=new UpdateCallback(status,paths,names);hr=archive->UpdateItems(output.p,count,callback.p);return FAILED(hr)?hr:callback->result;}catch(...){return E_FAIL;}}
 API int __cdecl NzUpdate(const wchar_t* path,const wchar_t* output,const wchar_t* password,int zip,const UInt32* removeIndices,UInt32 removeCount,const wchar_t* const* addPaths,const wchar_t* const* addNames,UInt32 addCount,Progress progress,void* ctx){

@@ -7,7 +7,10 @@ using System.Text.Json;
 namespace New7z.Core;
 
 public enum ConflictPolicy { Rename, Skip, Replace }
-public sealed record ExtractionResult(int Extracted, int Skipped);
+public sealed record ExtractionResult(int Extracted, int Skipped)
+{
+    public bool CanRecycleSource {get;init;}
+}
 public sealed record SourceItem(string Path, string Name);
 
 // Only the worker initializes 7z.dll. A failed decoder never runs in the UI process.
@@ -28,8 +31,8 @@ public sealed class ArchiveEngine
     }
     public async Task ModifyAsync(string archive,IReadOnlyList<uint> removeIndices,IReadOnlyList<SourceItem> additions,string? password=null,IProgress<EngineProgress>? progress=null,CancellationToken cancellation=default)
         => await RunAsync(new(){Action="modify",Path=archive,Indices=removeIndices.ToArray(),Additions=additions.ToArray(),Password=password},progress,cancellation).ConfigureAwait(false);
-    public async Task<ExtractionResult> ExtractAsync(string archive,IReadOnlyList<ArchiveEntry> entries,string destination,ConflictPolicy policy=ConflictPolicy.Rename,string? password=null,IProgress<EngineProgress>? progress=null,CancellationToken cancellation=default,ExtractionLimits? limits=null)
-        => (await RunAsync(new(){Action="extract",Path=archive,Entries=entries.ToArray(),Destination=destination,Policy=policy,Password=password,Limits=limits??ExtractionLimits.Default},progress,cancellation).ConfigureAwait(false)).Extraction!;
+    public async Task<ExtractionResult> ExtractAsync(string archive,IReadOnlyList<ArchiveEntry> entries,string destination,ConflictPolicy policy=ConflictPolicy.Rename,string? password=null,IProgress<EngineProgress>? progress=null,CancellationToken cancellation=default,ExtractionLimits? limits=null,bool checkRecycleEligibility=false)
+        => (await RunAsync(new(){Action="extract",Path=archive,Entries=entries.ToArray(),Destination=destination,Policy=policy,Password=password,Limits=limits??ExtractionLimits.Default,CheckRecycleEligibility=checkRecycleEligibility},progress,cancellation).ConfigureAwait(false)).Extraction!;
     public static bool SupportsUpdate(string path)=>NativeArchiveEngine.SupportsUpdate(path);
     public static IReadOnlyList<SourceItem> ExpandSources(IReadOnlyList<string> sources,string? folder=null,CancellationToken cancellation=default)=>NativeArchiveEngine.ExpandSources(sources,folder,cancellation);
     public static string ResolveOutput(string root,string path)=>NativeArchiveEngine.ResolveOutput(root,path);

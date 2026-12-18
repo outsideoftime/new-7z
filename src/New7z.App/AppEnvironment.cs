@@ -5,15 +5,9 @@ internal static class AppEnvironment
 {
 #if STORE_PACKAGE
     // The Store build must never self-update, even when launched directly by the shell host.
-    public static bool IsPackaged=>true;
+    public const bool IsStoreBuild=true;
 #else
-    private static readonly bool packaged=Detect();
-    public static bool IsPackaged=>packaged;
-
-    private static bool Detect()
-    {
-        try{return Windows.ApplicationModel.Package.Current!=null;}
-        catch{return false;}
-    }
+    public const bool IsStoreBuild=false;
 #endif
+    public static bool IsPackaged=>IsStoreBuild;
 }

@@ -206,7 +206,7 @@ internal sealed class NativeArchiveEngine
         finally{if(File.Exists(temp))File.Delete(temp);}
     },cancellation);
 
-    public Task<ExtractionResult> ExtractAsync(string archive,IReadOnlyList<ArchiveEntry> entries,string destination,ConflictPolicy policy=ConflictPolicy.Rename,string? password=null,IProgress<EngineProgress>? progress=null,CancellationToken cancellation=default,ExtractionLimits? limits=null) => Task.Run(()=>
+    public Task<ExtractionResult> ExtractAsync(string archive,IReadOnlyList<ArchiveEntry> entries,string destination,ConflictPolicy policy=ConflictPolicy.Rename,string? password=null,IProgress<EngineProgress>? progress=null,CancellationToken cancellation=default,ExtractionLimits? limits=null,bool checkRecycleEligibility=false) => Task.Run(()=>
     {
         cancellation.ThrowIfCancellationRequested();
         archive=System.IO.Path.GetFullPath(archive);
@@ -238,6 +238,7 @@ internal sealed class NativeArchiveEngine
         var files=plans.Where(p=>!p.Entry.IsDirectory).ToArray();
         var byIndex=files.ToDictionary(p=>p.Entry.Index);
         var completed=0;var skipped=0;var totalFiles=(ulong)files.Length;ulong byteTotal=0,byteDone=0;var extracting=false;
+        var completeSource=false;
         var drive=new DriveInfo(System.IO.Path.GetPathRoot(root)!);var availableSpace=(ulong)drive.AvailableFreeSpace;
         string? activeTemp=null,currentItem=null;string currentTarget="";
         ExceptionDispatchInfo? callbackError=null;long lastReport=0;
@@ -255,7 +256,11 @@ internal sealed class NativeArchiveEngine
             try
             {
                 cancellation.ThrowIfCancellationRequested();
-                if(stage==2){extracting=true;byteTotal=0;byteDone=0;return 0;}
+                if(stage==2)
+                {
+                    completeSource=index==(uint)entries.Count;
+                    extracting=true;byteTotal=0;byteDone=0;return 0;
+                }
                 var item=byIndex[index];var entry=item.Entry;
                 if(stage==0)
                 {
@@ -291,9 +296,17 @@ internal sealed class NativeArchiveEngine
         };
         try
         {
-            var code=NativeMethods.NzExtractBatchChecked(archive,password,files.Select(p=>p.Entry.Index).ToArray(),files.Select(p=>p.Temp).ToArray(),files.Select(p=>Math.Max(p.Entry.Size,1)).ToArray(),(uint)files.Length,itemCallback,callback,IntPtr.Zero,files.Select(p=>p.Entry.NormalizedPath).ToArray());
+            NativeMethods.CheckedBatchExtractor extract=checkRecycleEligibility?NativeMethods.NzExtractBatchForRecycle:NativeMethods.NzExtractBatchChecked;
+            var code=extract(archive,password,files.Select(p=>p.Entry.Index).ToArray(),files.Select(p=>p.Temp).ToArray(),
+                files.Select(p=>Math.Max(p.Entry.Size,1)).ToArray(),(uint)files.Length,itemCallback,callback,IntPtr.Zero,
+                files.Select(p=>p.Entry.NormalizedPath).ToArray());
             callbackError?.Throw();Check(code,cancellation);cancellation.ThrowIfCancellationRequested();
-            ReportProgress(true);return new ExtractionResult(completed,skipped);
+            ReportProgress(true);
+            return new ExtractionResult(completed,skipped)
+            {
+                CanRecycleSource=completeSource&&skipped==0&&completed==files.Length&&
+                    (policy!=ConflictPolicy.Replace||files.Select(p=>p.Target).Distinct(StringComparer.OrdinalIgnoreCase).Count()==files.Length)
+            };
         }
         finally{GC.KeepAlive(itemCallback);GC.KeepAlive(callback);if(activeTemp!=null&&File.Exists(activeTemp))File.Delete(activeTemp);}
     },cancellation);

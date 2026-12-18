@@ -9,6 +9,8 @@ internal static class NativeMethods
     internal delegate int ProgressCallback(ulong total, ulong done, IntPtr context);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int ExtractItemCallback(uint index, int stage, IntPtr context);
+    internal delegate int CheckedBatchExtractor(string path,string? password,uint[] indices,string[] outputs,ulong[] limits,uint count,
+        ExtractItemCallback itemCallback,ProgressCallback progress,IntPtr context,string[] expected);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int DragPrepareCallback(IntPtr progress,IntPtr context);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -39,6 +41,12 @@ internal static class NativeMethods
         [MarshalAs(UnmanagedType.LPArray,ArraySubType=UnmanagedType.U8,SizeParamIndex=5)] ulong[] limits,uint count,
         ExtractItemCallback itemCallback,ProgressCallback progress,IntPtr context);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl, CharSet=CharSet.Unicode)] internal static extern int NzExtractBatchChecked(string path,string? password,
+        [MarshalAs(UnmanagedType.LPArray,ArraySubType=UnmanagedType.U4,SizeParamIndex=5)] uint[] indices,
+        [MarshalAs(UnmanagedType.LPArray,ArraySubType=UnmanagedType.LPWStr,SizeParamIndex=5)] string[] outputs,
+        [MarshalAs(UnmanagedType.LPArray,ArraySubType=UnmanagedType.U8,SizeParamIndex=5)] ulong[] limits,uint count,
+        ExtractItemCallback itemCallback,ProgressCallback progress,IntPtr context,
+        [MarshalAs(UnmanagedType.LPArray,ArraySubType=UnmanagedType.LPWStr,SizeParamIndex=5)] string[] expected);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl, CharSet=CharSet.Unicode)] internal static extern int NzExtractBatchForRecycle(string path,string? password,
         [MarshalAs(UnmanagedType.LPArray,ArraySubType=UnmanagedType.U4,SizeParamIndex=5)] uint[] indices,
         [MarshalAs(UnmanagedType.LPArray,ArraySubType=UnmanagedType.LPWStr,SizeParamIndex=5)] string[] outputs,
         [MarshalAs(UnmanagedType.LPArray,ArraySubType=UnmanagedType.U8,SizeParamIndex=5)] ulong[] limits,uint count,

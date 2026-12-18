@@ -1,5 +1,7 @@
 using Microsoft.Win32;
 using System.Runtime.Versioning;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace New7z.Core;
 
@@ -13,45 +15,162 @@ public enum ExplorerCommands
 
 public sealed record ExplorerPreferences(bool MenuEnabled=true,ExplorerCommands Commands=ExplorerCommands.All,bool AutoCloseOnSuccess=false,bool HideWindowsCompressMenu=false);
 
-// Both the application and the native Explorer extension read this per-user key.
+// MSIX and standalone Explorer handlers share the profile file; older handlers read the registry.
 [SupportedOSPlatform("windows")]
 public sealed class ExplorerPreferencesStore
 {
     public const string RegistryPath=@"Software\New7z\Explorer";
     public const int CommandMask=1023;
+    private static string FilePath=>Path.Combine(SharedShellStorage.Root,"explorer.json");
     private readonly RegistryKey hive;
     private readonly string path;
-    public ExplorerPreferencesStore():this(Registry.CurrentUser,RegistryPath){}
+    private readonly bool useSharedFile,mirrorLegacy;
+    public ExplorerPreferencesStore():this(false){}
+    public ExplorerPreferencesStore(bool mirrorLegacy):this(Registry.CurrentUser,RegistryPath)
+    {
+        useSharedFile=true;this.mirrorLegacy=mirrorLegacy;
+    }
     public ExplorerPreferencesStore(RegistryKey hive,string path){this.hive=hive;this.path=path;}
+
+    public void Initialize()
+    {
+        if(!useSharedFile||File.Exists(FilePath))return;
+        using var gate=SharedShellStorage.LockPreferences();
+        if(!File.Exists(FilePath))WriteFile(ReadRegistry());
+    }
+
     public ExplorerPreferences Read()
     {
-        using var key=hive.OpenSubKey(path);
-        static int Value(RegistryKey? key,string name,int fallback)=>key?.GetValue(name) is int value?value:fallback;
-        var commands=Value(key,"Commands",511);
-        // 255 was "all commands" before the TAR command existed; expand it once.
-        if(commands==255&&Value(key,"CommandsVersion",0)<2)commands=511;
-        return new(Value(key,"MenuEnabled",1)!=0,(ExplorerCommands)(commands&CommandMask),Value(key,"AutoCloseOnSuccess",0)!=0,Value(key,"HideWindowsCompressMenu",0)!=0);
+        var values=(useSharedFile?ReadFile():null)??ReadRegistry();
+        using var key=(!useSharedFile||mirrorLegacy)?hive.OpenSubKey(path):null;
+        return ToPreferences(values,ReadValue(key,"HideWindowsCompressMenu",0)!=0);
     }
+
+    private static ExplorerPreferences ToPreferences(ExplorerPreferencesFile data,bool hideWindowsMenu=false)
+    {
+        // 255 was "all commands" before the TAR command existed; expand it once.
+        var commands=data.Commands==255&&data.CommandsVersion<2?511:data.Commands;
+        return new(data.MenuEnabled!=0,(ExplorerCommands)(commands&CommandMask),data.AutoCloseOnSuccess!=0,hideWindowsMenu);
+    }
+
+    private static int ReadValue(RegistryKey? key,string name,int fallback)=>key?.GetValue(name) is int value?value:fallback;
+
+    private ExplorerPreferencesFile ReadRegistry()
+    {
+        using var key=hive.OpenSubKey(path);
+        var language=key?.GetValue("Language") as string;
+        language=language?.ToLowerInvariant();
+        return new(ReadValue(key,"MenuEnabled",1)==0?0:1,ReadValue(key,"Commands",511),
+            ReadValue(key,"CommandsVersion",0),ReadValue(key,"AutoCloseOnSuccess",0)==0?0:1,language is "zh" or "en"?language:null);
+    }
+
     public void Save(ExplorerPreferences value)
     {
+        if(useSharedFile){Update(_=>value);return;}
         using var key=hive.CreateSubKey(path,true)??throw new IOException(Loc.T("无法保存资源管理器设置。", "Could not save Explorer settings."));
-        key.SetValue("Commands",(int)value.Commands&CommandMask,RegistryValueKind.DWord);
-        key.SetValue("CommandsVersion",2,RegistryValueKind.DWord);
-        key.SetValue("AutoCloseOnSuccess",value.AutoCloseOnSuccess?1:0,RegistryValueKind.DWord);
-        key.SetValue("MenuEnabled",value.MenuEnabled?1:0,RegistryValueKind.DWord);
+        WriteRegistryFields(key,FromPreferences(value,null));
         key.SetValue("HideWindowsCompressMenu",value.HideWindowsCompressMenu?1:0,RegistryValueKind.DWord);
     }
 
-    public static void SetLanguage(string language)
+    // The lock covers reading the latest state and applying only the caller's changed fields.
+    public ExplorerPreferences Update(Func<ExplorerPreferences,ExplorerPreferences> change)
+    {
+        if(!useSharedFile)
+        {
+            var registryValue=change(Read());Save(registryValue);return registryValue;
+        }
+        ExplorerPreferences updated;
+        using(SharedShellStorage.LockPreferences())
+        {
+            var current=ReadFile()??ReadRegistry();
+            using var key=mirrorLegacy?hive.OpenSubKey(path):null;
+            updated=change(ToPreferences(current,ReadValue(key,"HideWindowsCompressMenu",0)!=0));
+            var next=FromPreferences(updated,current.Language);
+            WriteFile(next);
+            MirrorRegistry(next);
+        }
+        NativeMethods.NotifyShellAssociationsChanged();
+        return updated;
+    }
+
+    public static void SetLanguage(string language,bool mirrorLegacy=false)
     {
         if(language is not ("zh" or "en"))throw new ArgumentOutOfRangeException(nameof(language));
-        using(var existing=Registry.CurrentUser.OpenSubKey(RegistryPath,false))
-            if(string.Equals(existing?.GetValue("Language") as string,language,StringComparison.Ordinal))return;
-        using var key=Registry.CurrentUser.CreateSubKey(RegistryPath,true)??throw new IOException(Loc.T("无法保存资源管理器菜单语言。","Could not save the Explorer menu language."));
-        key.SetValue("Language",language,RegistryValueKind.String);
+        var store=new ExplorerPreferencesStore(mirrorLegacy);
+        using(SharedShellStorage.LockPreferences())
+        {
+            var current=ReadFile()??store.ReadRegistry();
+            if(current.Language==language)
+            {
+                if(mirrorLegacy&&store.ReadRegistry()!=current)store.MirrorRegistry(current);
+                return;
+            }
+            var next=current with{Language=language};
+            WriteFile(next);
+            store.MirrorRegistry(next);
+        }
         NativeMethods.NotifyShellAssociationsChanged();
     }
+
+    private static ExplorerPreferencesFile FromPreferences(ExplorerPreferences value,string? language)=>
+        new(value.MenuEnabled?1:0,(int)value.Commands&CommandMask,2,value.AutoCloseOnSuccess?1:0,language);
+
+    private static ExplorerPreferencesFile? ReadFile()
+    {
+        try
+        {
+            SharedShellStorage.EnsureNoReparse(FilePath);
+            using var input=File.Open(FilePath,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+            if(input.Length>4096)return null;
+            var data=JsonSerializer.Deserialize(input,ExplorerPreferencesJson.Default.ExplorerPreferencesFile);
+            return data is {MenuEnabled:0 or 1,AutoCloseOnSuccess:0 or 1,Language:null or "zh" or "en"}?data:null;
+        }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException){return null;}
+    }
+
+    private static void WriteFile(ExplorerPreferencesFile value)
+    {
+        var target=FilePath;
+        SharedShellStorage.EnsureNoReparse(target);
+        var temporary=target+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try
+        {
+            using(var output=File.Open(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                JsonSerializer.Serialize(output,value,ExplorerPreferencesJson.Default.ExplorerPreferencesFile);
+            File.Move(temporary,target,true);
+        }
+        finally{File.Delete(temporary);}
+    }
+
+    private void MirrorRegistry(ExplorerPreferencesFile value)
+    {
+        if(!mirrorLegacy)return;
+        try
+        {
+            using var key=hive.CreateSubKey(path,true);
+            if(key!=null)WriteRegistryFields(key,value);
+        }
+        catch(Exception ex) when(ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
+        {System.Diagnostics.Trace.TraceWarning(ex.ToString());}
+    }
+
+    private static void WriteRegistryFields(RegistryKey key,ExplorerPreferencesFile value)
+    {
+        key.SetValue("Commands",value.Commands,RegistryValueKind.DWord);
+        key.SetValue("CommandsVersion",value.CommandsVersion,RegistryValueKind.DWord);
+        key.SetValue("AutoCloseOnSuccess",value.AutoCloseOnSuccess,RegistryValueKind.DWord);
+        key.SetValue("MenuEnabled",value.MenuEnabled,RegistryValueKind.DWord);
+        if(value.Language!=null)key.SetValue("Language",value.Language,RegistryValueKind.String);
+    }
 }
+
+[JsonSourceGenerationOptions(DefaultIgnoreCondition=JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(ExplorerPreferencesFile))]
+internal partial class ExplorerPreferencesJson:JsonSerializerContext;
+
+internal sealed record ExplorerPreferencesFile(
+    [property:JsonRequired]int MenuEnabled,[property:JsonRequired]int Commands,
+    [property:JsonRequired]int CommandsVersion,[property:JsonRequired]int AutoCloseOnSuccess,string? Language);
 
 // Blocks only the current user's Windows 11 "Compress to" shell command. The
 // previous Blocked value is backed up so the user's registry state can be restored.

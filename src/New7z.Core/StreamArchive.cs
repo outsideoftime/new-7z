@@ -32,6 +32,7 @@ internal static class StreamArchive
         if(request.Action=="create"){Create(request,progress,cancellation);return new();}
         var name=Path.GetFileNameWithoutExtension(request.Path);
         if(name.Length==0)name="content";
+        if(request.Path.EndsWith(".tzst",StringComparison.OrdinalIgnoreCase)&&IsZstd(request.Path))name+=".tar";
         if(request.Action=="list")
         {
             var size=Copy(request.Path,null,ExtractionLimits.Default.MaxFileBytes,cancellation,progress);
@@ -59,7 +60,8 @@ internal static class StreamArchive
         {
             using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))Copy(request.Path,output,Math.Min(entry.Size,Math.Min(request.Limits.MaxFileBytes,request.Limits.MaxTotalBytes)),cancellation,progress);
             MarkOfTheWeb.Apply(temp,zone);NativeArchiveEngine.EnsureNoReparse(target);cancellation.ThrowIfCancellationRequested();File.Move(temp,target,request.Policy==ConflictPolicy.Replace);
-            return new(){Extraction=new(1,0)};
+            return new(){Extraction=new(1,0){CanRecycleSource=request.CheckRecycleEligibility&&
+                !request.Path.EndsWith(".001",StringComparison.OrdinalIgnoreCase)}};
         }
         finally{File.Delete(temp);}
     }

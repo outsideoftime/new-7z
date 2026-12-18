@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New7z（新 7z）— Windows 11 开源压缩 / 解压软件</title>
+<meta name="description" content="New7z（新 7z）是面向 Windows 11 的开源免费压缩解压软件：WinUI 3 界面、完整 7-Zip 引擎、23.63 MiB 安装包，离线可用，无需管理员权限。">
+<meta name="theme-color" content="#04070d">
+<meta property="og:type" content="website">
+<meta property="og:title" content="New7z（新 7z）— Windows 11 开源压缩 / 解压软件">
+<meta property="og:description" content="一个压缩软件，能有多讲究？WinUI 3 界面，完整 7-Zip 引擎，23.63 MiB，离线可用。">
+<meta property="og:image" content="assets/logo.png">
+<link rel="icon" href="assets/logo.png" type="image/png">
+<script>
+  (function () {
+    try {
+      var saved = localStorage.getItem('new7z-theme');
+      var system = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      document.documentElement.dataset.theme = saved || system;
+    } catch (e) {}
+  })();
+</script>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip-link" href="#main" data-en="Skip to content">跳到主要内容</a>
+
+<header class="topbar" id="topbar">
+  <div class="container topbar-inner">
+    <a class="brand" href="#top" aria-label="New7z 首页">
+      <img src="assets/logo.png" alt="" width="30" height="30">
+      <span class="brand-name">New7z</span>
+      <span class="brand-cn" data-en="new 7z">新 7z</span>
+    </a>
+    <nav class="nav" aria-label="主导航">
+      <a href="#open" data-en="Features">功能</a>
+      <a href="#formats" data-en="Formats">格式</a>
+      <a href="#faq" data-en="FAQ">常见问题</a>
+    </nav>
+    <div class="topbar-actions">
+      <button class="icon-btn lang-btn" id="langToggle" type="button" aria-label="切换到英文 / Switch to Chinese">
+        <span id="langLabel">EN</span>
+      </button>
+      <button class="icon-btn" id="themeToggle" type="button" aria-label="切换浅色 / 深色">
+        <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.3M12 19.1v2.3M2.6 12h2.3M19.1 12h2.3M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"/></svg>
+        <svg class="icon icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 14.6A8.4 8.4 0 0 1 9.4 3.8a8.4 8.4 0 1 0 10.8 10.8Z"/></svg>
+      </button>
+      <a class="btn btn-primary btn-sm" href="#download" data-en="Download">下载</a>
+    </div>
+  </div>
+</header>
+
+<nav class="rail" aria-label="页面章节">
+  <a href="#open" data-rail="open"><i></i><span data-en="Open">打开</span></a>
+  <a href="#context" data-rail="context"><i></i><span data-en="Right-click">右键</span></a>
+  <a href="#preview" data-rail="preview"><i></i><span data-en="Preview">预览</span></a>
+  <a href="#formats" data-rail="formats"><i></i><span data-en="Formats">格式</span></a>
+  <a href="#icons" data-rail="icons"><i></i><span data-en="Icons">图标</span></a>
+  <a href="#settings" data-rail="settings"><i></i><span data-en="Settings">设置</span></a>
+  <a href="#security" data-rail="security"><i></i><span data-en="Safety">安全</span></a>
+  <a href="#specs" data-rail="specs"><i></i><span data-en="Specs">规格</span></a>
+</nav>
+
+<main id="main">
+
+  <section class="hero" id="top">
+    <div class="hero-bg" aria-hidden="true"></div>
+    <div class="container hero-grid">
+      <div class="hero-copy">
+        <p class="chip"><span class="dot" aria-hidden="true"></span><span data-en="Windows 11 x64 · Open source · MIT">Windows 11 x64 · 开源免费 · MIT</span></p>
+        <h1>
+          <span class="h1-line" data-en="A file archiver">一个压缩软件</span>
+          <span class="h1-line grad" data-en="can look this good?">能有多讲究？</span>
+        </h1>
+        <p class="lead" data-en="New7z rebuilds archiving on Windows 11 with WinUI 3: a clean interface, a context menu that just works, and a look inside any archive before you extract it. The full 7-Zip engine is built in — offline, no extra runtime needed.">New7z 用 WinUI 3 重做了 Windows 11 上的压缩体验：界面干净，右键顺手，压缩包不解压也能先看一眼。安装包内置完整 7-Zip 引擎，离线可用，不需要另装任何东西。</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#download">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v11m0 0 4.2-4.2M12 14.5l-4.2-4.2M4.5 17.5v2a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-2"/></svg>
+            <span data-en="Download 1.0.5">下载 1.0.5</span>
+          </a>
+          <a class="btn btn-ghost" href="#open" data-en="See what it does">看看它能做什么</a>
+        </div>
+        <p class="hero-meta"><span class="num">23.63 MiB</span><span data-en=" · No admin rights · No extra runtimes"> · 无需管理员权限 · 安装后无需额外运行库</span></p>
+      </div>
+
+      <figure class="hero-shot">
+        <div class="shot-frame">
+          <img data-shot="home" src="assets/shots/zh/dark/home.png" alt="New7z 主界面：打开压缩包、新建压缩、最近使用" width="1059" height="697">
+        </div>
+        <figcaption data-en="The real app, not a mockup">真实应用界面，非示意图</figcaption>
+      </figure>
+    </div>
+
+    <div class="container">
+      <a class="filerow" href="https://github.com/outsideoftime/new-7z/releases/latest" rel="noopener">
+        <img class="filerow-icon" src="assets/formats/7z.png" alt="">
+        <span class="filerow-name">New7z-1.0.5-x64-Setup.exe</span>
+        <span class="filerow-size num">23.63 MiB</span>
+        <span class="filerow-os">Windows 11 x64</span>
+        <span class="filerow-cta">
+          <span data-en="Download">下载</span>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        </span>
+      </a>
+      <p class="filerow-note"><span class="num">SHA-256</span><span data-en=" checksums ship with every release. The installer is not code-signed yet, so Windows SmartScreen may warn on first run."> 校验值随版本发布。安装包暂未代码签名，首次运行可能出现 SmartScreen 提示。</span></p>
+    </div>
+  </section>
+
+  <section class="section" id="open">
+    <div class="container">
+      <header class="sec-head">
+        <h2 data-en="Open it. You are already working.">打开，就能用</h2>
+        <p class="sec-lead" data-en="Open, create, drop in. No wizard, no ads, and nothing to learn first.">打开、新建、拖进来。没有向导，没有广告，也没有需要先读懂的功能表。</p>
+      </header>
+      <div class="split">
+        <div class="shot-frame">
+          <img data-shot="archive" src="assets/shots/zh/dark/archive.png" alt="在 New7z 中浏览压缩包内容" width="1059" height="697" loading="lazy">
+        </div>
+        <ul class="points">
+          <li>
+            <strong data-en="Drop it and it knows">拖进去，它就知道</strong>
+            <p data-en="Drop files to pack them; drop an archive to browse it. No mode switch, no dialog first.">拖入文件就是打包，拖入压缩包就是浏览，不用先选模式。</p>
+          </li>
+          <li>
+            <strong data-en="Folder-first, sorting that stays">文件夹在前，排序不打断</strong>
+            <p data-en="Name, size, packed size and modified time sort natively; folders stay on top and your selection survives a sort.">名称、大小、压缩后大小、修改时间都能排序；文件夹始终在前，排序后选中项保持不变。</p>
+          </li>
+          <li>
+            <strong data-en="Recent archives, one click away">最近使用，就在手边</strong>
+            <p data-en="The archives you open most stay on the start page — continue where you left off.">常开的压缩包留在主页，点一下接着看。</p>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="context">
+    <div class="container">
+      <header class="sec-head">
+        <h2 data-en="Right-click: the whole toolbox">右键，就是一整套</h2>
+        <p class="sec-lead" data-en="Compress, smart-extract, extract to a folder, verify integrity — all from Explorer. Tasks run in a small window of their own and stay out of your way.">压缩、智能解压、解压到…、测试完整性，都在资源管理器里完成；任务在独立的小窗口里跑，不挡手头的事。</p>
+      </header>
+      <div class="split reverse">
+        <div class="explorer" role="img" aria-label="资源管理器右键菜单示意图：压缩、智能解压、解压到…、测试完整性">
+          <div class="explorer-bar">
+            <span class="explorer-crumb">此电脑 <span aria-hidden="true">›</span> 下载</span>
+            <span class="explorer-crumblet" data-en="Downloads">下载</span>
+          </div>
+          <div class="explorer-cols" aria-hidden="true">
+            <span data-en="Name">名称</span><span data-en="Type">类型</span><span data-en="Size">大小</span>
+          </div>
+          <ul class="explorer-rows">
+            <li class="erow is-selected">
+              <img src="assets/formats/7z.png" alt="">
+              <span class="erow-name">项目素材.7z</span>
+              <span class="erow-type" data-en="7z archive">7z 压缩包</span>
+              <span class="erow-size num">600 MB</span>
+            </li>
+            <li class="erow">
+              <img src="assets/formats/zip.png" alt="">
+              <span class="erow-name">产品发布.zip</span>
+              <span class="erow-type" data-en="ZIP archive">ZIP 压缩包</span>
+              <span class="erow-size num">128 MB</span>
+            </li>
+            <li class="erow">
+              <img src="assets/filetypes/word.png" alt="">
+              <span class="erow-name">周报.docx</span>
+              <span class="erow-type" data-en="Word document">Word 文档</span>
+              <span class="erow-size num">1.4 MB</span>
+            </li>
+          </ul>
+
+          <div class="ctxmenu" role="presentation">
+            <p class="ctx-head">New7z</p>
+            <p class="ctx-item"><svg class="icon" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 9.5h17"/></svg><span data-en="Open with New7z">用 New7z 打开</span></p>
+            <span class="ctx-sep"></span>
+            <p class="ctx-item"><svg class="icon" viewBox="0 0 24 24"><path d="M12 4v10m0 0 3.6-3.6M12 14l-3.6-3.6M5 18.5h14"/></svg><span data-en="Extract to “项目素材”">解压到“项目素材”</span></p>
+            <p class="ctx-item"><svg class="icon" viewBox="0 0 24 24"><path d="M12 4v10m0 0 3.6-3.6M12 14l-3.6-3.6M5 18.5h14"/></svg><span data-en="Extract to…">解压到…</span></p>
+            <p class="ctx-item"><svg class="icon" viewBox="0 0 24 24"><path d="M12 4v10m0 0 3.6-3.6M12 14l-3.6-3.6M5 18.5h14"/></svg><span data-en="Extract here">解压到当前文件夹</span></p>
+            <span class="ctx-sep"></span>
+            <p class="ctx-item"><svg class="icon" viewBox="0 0 24 24"><path d="m5 12.5 4.2 4.2L19 7"/></svg><span data-en="Test integrity">测试完整性</span></p>
+            <p class="ctx-item"><svg class="icon" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="2"/><path d="M12 10v4M10 12h4"/></svg><span data-en="Create archive…">新建压缩包…</span></p>
+            <p class="ctx-item"><svg class="icon" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="2"/><path d="M12 10v4M10 12h4"/></svg><span data-en="Compress to 7z">压缩为 7z</span></p>
+            <p class="ctx-item"><svg class="icon" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="2"/><path d="M12 10v4M10 12h4"/></svg><span data-en="Compress to ZIP">压缩为 ZIP</span></p>
+          </div>
+        </div>
+        <div class="col-copy">
+          <ul class="points">
+            <li>
+              <strong data-en="Smart extract">智能解压</strong>
+              <p data-en="One top-level item goes straight into the current folder; several become a folder of their own. Batches decide per archive.">包里只有一个顶层项目就直接解到当前目录，多个项目则解到同名文件夹；批量时逐包判断。</p>
+            </li>
+            <li>
+              <strong data-en="A window that is not in the way">不挡路的小窗口</strong>
+              <p data-en="Context-menu tasks open without a system title bar, show progress, and can close themselves when done.">右键任务打开时没有系统标题栏，显示进度；完成后可手动或自动关闭，默认手动。</p>
+            </li>
+            <li>
+              <strong data-en="Modern menu, clean fallback">现代菜单，兼容回退</strong>
+              <p data-en="It uses the Windows 11 menu when the machine supports it and falls back to the classic one otherwise — never both.">系统支持时使用 Windows 11 现代菜单，否则退回兼容菜单，两种模式只注册一种。</p>
+            </li>
+          </ul>
+          <p class="fineprint" data-en="Illustration. Menu commands match 1.0.5; the real menu is drawn by Windows.">示意图 · 菜单项与 1.0.5 一致，实际菜单由 Windows 绘制。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="preview">
+    <div class="container">
+      <header class="sec-head">
+        <h2 data-en="Look inside first">不解压，先看一眼</h2>
+        <p class="sec-lead" data-en="Images, text and source code open straight from the archive. Check it is the file you meant before it touches your disk.">图片、文本、源码，直接从压缩包里打开看。确认是你要的那份，再解压。</p>
+      </header>
+
+      <div class="preview" id="previewPanel">
+        <div class="preview-bar">
+          <div class="tabs" role="tablist" aria-label="预览类型">
+            <button class="tab is-active" role="tab" aria-selected="true" aria-controls="pv-image" id="tab-image" data-tab="image" data-en="Image">图片</button>
+            <button class="tab" role="tab" aria-selected="false" aria-controls="pv-text" id="tab-text" tabindex="-1" data-tab="text" data-en="Text">文本</button>
+            <button class="tab" role="tab" aria-selected="false" aria-controls="pv-code" id="tab-code" tabindex="-1" data-tab="code" data-en="Source">源码</button>
+          </div>
+          <span class="preview-path num" id="previewPath">项目素材.7z / 项目封面.png</span>
+        </div>
+        <div class="preview-body">
+          <div class="pv-panel is-active" id="pv-image" role="tabpanel" aria-labelledby="tab-image">
+            <div class="pv-image-wrap">
+              <img src="assets/logo.png" alt="压缩包内的项目封面.png 预览">
+            </div>
+          </div>
+          <div class="pv-panel" id="pv-text" role="tabpanel" aria-labelledby="tab-text" hidden>
+            <pre class="pv-code"><code>New7z · 项目素材
+================
+
+这份归档包含项目设计稿、产品图片和品牌素材。
+你可以先预览图片与文本，再解压需要的文件。
+
+目录说明
+  设计稿/          产品界面与设计预览
+  产品图片/        主视觉与产品实拍
+  品牌素材/        品牌规范
+  项目封面.png     项目封面图片
+  README.txt       当前说明文件
+
+设计约定
+  平台：Windows 11
+  风格：Fluent Design
+  字体：Segoe UI Variable / Microsoft YaHei UI
+  强调色：#0067c0</code></pre>
+          </div>
+          <div class="pv-panel" id="pv-code" role="tabpanel" aria-labelledby="tab-code" hidden>
+            <pre class="pv-code"><code>// 预览是独立窗口：拖动标题区域移动窗口
+private void PreviewWindowDragHeader(object sender, PointerRoutedEventArgs args)
+{
+    if (previewWindowPointer == null) return;
+
+    var point = args.GetCurrentPoint((UIElement)sender);
+    if (!point.Properties.IsLeftButtonPressed) return;
+
+    previewDragging = true;
+    previewDragCursorX = point.Position.X;
+    previewDragCursorY = point.Position.Y;
+    SetPreviewWindowOwner(previewWindowPointer, 0, WindowNative.WindowHandle);
+}</code></pre>
+          </div>
+        </div>
+        <div class="preview-foot">
+          <span data-en="Read-only · 29 lines · UTF-8">只读 · 29 行 · UTF-8</span>
+          <span class="fineprint" data-en="Illustration · sample content from this repository">示意 · 示例内容来自本项目仓库</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="formats">
+    <div class="container">
+      <header class="sec-head">
+        <h2 data-en="Every common format, one place">常见格式，一个入口</h2>
+        <p class="sec-lead" data-en="Create 7z, ZIP and TAR. Read and extract 7z, ZIP, RAR, TAR, GZ, XZ, BZ2 and ISO — plus Zstandard and LZ4 single-file streams.">创建 7z、ZIP、TAR；读取和解压 7z、ZIP、RAR、TAR、GZ、XZ、BZ2、ISO。另支持 Zstandard 与 LZ4 单文件流。</p>
+      </header>
+      <ul class="formats">
+        <li class="fmt"><img src="assets/formats/7z.png" alt=""><span class="fmt-name">7z</span><span class="fmt-tag is-create" data-en="Create + read">创建 · 读取</span></li>
+        <li class="fmt"><img src="assets/formats/zip.png" alt=""><span class="fmt-name">ZIP</span><span class="fmt-tag is-create" data-en="Create + read">创建 · 读取</span></li>
+        <li class="fmt"><img src="assets/formats/tar.png" alt=""><span class="fmt-name">TAR</span><span class="fmt-tag is-create" data-en="Create + read">创建 · 读取</span></li>
+        <li class="fmt"><img src="assets/formats/rar.png" alt=""><span class="fmt-name">RAR</span><span class="fmt-tag" data-en="Read only">仅读取</span></li>
+        <li class="fmt"><img src="assets/formats/gz.png" alt=""><span class="fmt-name">GZ</span><span class="fmt-tag" data-en="Read only">仅读取</span></li>
+        <li class="fmt"><img src="assets/formats/xz.png" alt=""><span class="fmt-name">XZ</span><span class="fmt-tag" data-en="Read only">仅读取</span></li>
+        <li class="fmt"><img src="assets/formats/bz2.png" alt=""><span class="fmt-name">BZ2</span><span class="fmt-tag" data-en="Read only">仅读取</span></li>
+        <li class="fmt"><img src="assets/formats/iso.png" alt=""><span class="fmt-name">ISO</span><span class="fmt-tag" data-en="Read only">仅读取</span></li>
+      </ul>
+      <p class="formats-note" data-en="RAR can be read and extracted, not created. 7z and ZIP support passwords and encrypted file names.">RAR 只支持读取与解压，不能创建。7z 与 ZIP 支持密码及 7z 文件名加密。</p>
+    </div>
+  </section>
+
+  <section class="section" id="icons">
+    <div class="container">
+      <header class="sec-head">
+        <h2 data-en="Icons you recognize">文件图标，一眼认出</h2>
+        <p class="sec-lead" data-en="Inside an archive, 42 file types get their own icon — source, config, design files, media. Folders keep the system icon.">压缩包里 42 种文件类型自动换上对应图标——源码、配置、设计稿、影音，各有各的样子。文件夹仍用系统图标。</p>
+      </header>
+      <ul class="iconwall" aria-label="42 种文件类型图标">
+        <li><img src="assets/filetypes/csharp.png" alt="" loading="lazy"><span>C#</span></li>
+        <li><img src="assets/filetypes/cpp.png" alt="" loading="lazy"><span>C++</span></li>
+        <li><img src="assets/filetypes/c.png" alt="" loading="lazy"><span>C</span></li>
+        <li><img src="assets/filetypes/python.png" alt="" loading="lazy"><span>Python</span></li>
+        <li><img src="assets/filetypes/rust.png" alt="" loading="lazy"><span>Rust</span></li>
+        <li><img src="assets/filetypes/go.png" alt="" loading="lazy"><span>Go</span></li>
+        <li><img src="assets/filetypes/java.png" alt="" loading="lazy"><span>Java</span></li>
+        <li><img src="assets/filetypes/kotlin.png" alt="" loading="lazy"><span>Kotlin</span></li>
+        <li><img src="assets/filetypes/swift.png" alt="" loading="lazy"><span>Swift</span></li>
+        <li><img src="assets/filetypes/ruby.png" alt="" loading="lazy"><span>Ruby</span></li>
+        <li><img src="assets/filetypes/php.png" alt="" loading="lazy"><span>PHP</span></li>
+        <li><img src="assets/filetypes/js.png" alt="" loading="lazy"><span>JavaScript</span></li>
+        <li><img src="assets/filetypes/typescript.png" alt="" loading="lazy"><span>TypeScript</span></li>
+        <li><img src="assets/filetypes/react.png" alt="" loading="lazy"><span>React</span></li>
+        <li><img src="assets/filetypes/vue.png" alt="" loading="lazy"><span>Vue</span></li>
+        <li><img src="assets/filetypes/html.png" alt="" loading="lazy"><span>HTML</span></li>
+        <li><img src="assets/filetypes/css.png" alt="" loading="lazy"><span>CSS</span></li>
+        <li><img src="assets/filetypes/sass.png" alt="" loading="lazy"><span>Sass</span></li>
+        <li><img src="assets/filetypes/json.png" alt="" loading="lazy"><span>JSON</span></li>
+        <li><img src="assets/filetypes/xml.png" alt="" loading="lazy"><span>XML</span></li>
+        <li><img src="assets/filetypes/yaml.png" alt="" loading="lazy"><span>YAML</span></li>
+        <li><img src="assets/filetypes/config.png" alt="" loading="lazy"><span data-en="Config">配置</span></li>
+        <li><img src="assets/filetypes/markdown.png" alt="" loading="lazy"><span>Markdown</span></li>
+        <li><img src="assets/filetypes/text.png" alt="" loading="lazy"><span data-en="Text">文本</span></li>
+        <li><img src="assets/filetypes/log.png" alt="" loading="lazy"><span data-en="Log">日志</span></li>
+        <li><img src="assets/filetypes/sql.png" alt="" loading="lazy"><span>SQL</span></li>
+        <li><img src="assets/filetypes/shell.png" alt="" loading="lazy"><span>Shell</span></li>
+        <li><img src="assets/filetypes/powershell.png" alt="" loading="lazy"><span>PowerShell</span></li>
+        <li><img src="assets/filetypes/binary.png" alt="" loading="lazy"><span data-en="Binary">二进制</span></li>
+        <li><img src="assets/filetypes/git.png" alt="" loading="lazy"><span>Git</span></li>
+        <li><img src="assets/filetypes/docker.png" alt="" loading="lazy"><span>Docker</span></li>
+        <li><img src="assets/filetypes/unity.png" alt="" loading="lazy"><span>Unity</span></li>
+        <li><img src="assets/filetypes/blender.png" alt="" loading="lazy"><span>Blender</span></li>
+        <li><img src="assets/filetypes/image.png" alt="" loading="lazy"><span data-en="Image">图片</span></li>
+        <li><img src="assets/filetypes/video.png" alt="" loading="lazy"><span data-en="Video">视频</span></li>
+        <li><img src="assets/filetypes/audio.png" alt="" loading="lazy"><span data-en="Audio">音频</span></li>
+        <li><img src="assets/filetypes/font.png" alt="" loading="lazy"><span data-en="Font">字体</span></li>
+        <li><img src="assets/filetypes/pdf.png" alt="" loading="lazy"><span>PDF</span></li>
+        <li><img src="assets/filetypes/word.png" alt="" loading="lazy"><span>Word</span></li>
+        <li><img src="assets/filetypes/excel.png" alt="" loading="lazy"><span>Excel</span></li>
+        <li><img src="assets/filetypes/powerpoint.png" alt="" loading="lazy"><span>PowerPoint</span></li>
+        <li><img src="assets/filetypes/archive.png" alt="" loading="lazy"><span data-en="Archive">压缩包</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section" id="settings">
+    <div class="container">
+      <header class="sec-head">
+        <h2 data-en="Everything else, your way">剩下的，按你的习惯来</h2>
+        <p class="sec-lead" data-en="Language, theme, menu commands, file associations and icons are sorted into clear categories — change what you actually use.">语言、主题、右键菜单命令、文件关联、图标，都在设置里分好类，改的都是你常用的地方。</p>
+      </header>
+      <div class="split">
+        <ul class="points">
+          <li>
+            <strong data-en="Light, dark, or follow the system">浅色、深色，或跟随系统</strong>
+            <p data-en="Interface and icons switch together, down to the app's own PNG brand icons.">界面与图标一起换，连应用内的 PNG 品牌图标也能替换并恢复默认。</p>
+          </li>
+          <li>
+            <strong data-en="中文 / English">简体中文 / English</strong>
+            <p data-en="The interface switches language without reinstalling.">界面语言随时切换，不用重装。</p>
+          </li>
+          <li>
+            <strong data-en="Menu commands, item by item">菜单命令，逐项开关</strong>
+            <p data-en="Turn the whole context menu on or off, then choose which of the eight commands appear.">右键菜单总开关，加上八项命令逐项选择；保存失败会保留草稿并说明原因。</p>
+          </li>
+        </ul>
+        <div class="shot-frame">
+          <img data-shot="settings" src="assets/shots/zh/dark/settings.png" alt="New7z 设置：资源管理器右键菜单开关与命令勾选" width="1059" height="697" loading="lazy">
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="security">
+    <div class="container">
+      <header class="sec-head">
+        <h2 data-en="Simple, and safe">简单，也要安全</h2>
+        <p class="sec-lead" data-en="It runs locally, asks for nothing you would rather not give, and checks an archive before it writes anything.">本地运行，不多要一项权限，解压之前先检查。</p>
+      </header>
+      <div class="safe-grid">
+        <article class="safe-card">
+          <h3 data-en="Fully offline">完全离线</h3>
+          <p data-en="Apart from checking for updates, it does not touch the network. No file names, no files, nothing uploaded.">除了检查更新，不访问网络；不上传任何文件或文件名。</p>
+        </article>
+        <article class="safe-card">
+          <h3 data-en="No administrator rights">无需管理员权限</h3>
+          <p data-en="Installs into your user folder and uninstalls cleanly, restoring the Windows menus it touched.">装到当前用户目录，卸载干净，并恢复它改过的 Windows 菜单设置。</p>
+        </article>
+        <article class="safe-card">
+          <h3 data-en="Checked before extraction">解压前预检</h3>
+          <p data-en="Paths, links and size limits are validated before anything lands on disk; conflicts keep both copies by default.">路径、链接与大小上限先检查再落盘；文件冲突默认保留两者，源包不动。</p>
+        </article>
+        <article class="safe-card">
+          <h3 data-en="Updates you can verify">更新可以核对</h3>
+          <p><span data-en="GitHub Releases first, Gitee mirror if unreachable. The installer is compared against the same release's ">优先 GitHub Releases，不可达时改用 Gitee 镜像；安装包先比对同版本 </span><span class="num">SHA-256</span><span data-en=" before it runs."> 才会运行。</span></p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="specs">
+    <div class="container">
+      <header class="sec-head">
+        <h2 data-en="Small, but complete">小，但完整</h2>
+        <p class="sec-lead" data-en="One installer carries the app, the WinUI runtime and the full 7-Zip engine. Nothing else to install.">一个安装包，装上应用、WinUI 运行时和完整 7-Zip 引擎，不需要再装别的。</p>
+      </header>
+      <dl class="specs">
+        <div class="spec-row"><dt data-en="Installer">安装包</dt><dd>New7z-1.0.5-x64-Setup.exe</dd><dd class="spec-num num">23.63 MiB</dd></div>
+        <div class="spec-row"><dt data-en="On disk">安装后占用</dt><dd data-en="243 files, self-contained runtime">243 个文件，自包含运行时</dd><dd class="spec-num num">77.80 MiB</dd></div>
+        <div class="spec-row"><dt data-en="Engine">压缩引擎</dt><dd data-en="Full 7-Zip source, compiled in-repo">7-Zip 26.05 完整源码，仓库内编译</dd><dd class="spec-num">7-Zip</dd></div>
+        <div class="spec-row"><dt data-en="Interface">界面</dt><dd>WinUI 3 · Windows App SDK</dd><dd class="spec-num">Fluent</dd></div>
+        <div class="spec-row"><dt data-en="Platform">平台</dt><dd data-en="Windows 11 x64 (x64 only for now)">Windows 11 x64（当前仅 x64）</dd><dd class="spec-num">x64</dd></div>
+        <div class="spec-row"><dt data-en="Languages">语言</dt><dd data-en="Simplified Chinese, English">简体中文、English</dd><dd class="spec-num">2</dd></div>
+        <div class="spec-row"><dt data-en="License">许可</dt><dd data-en="MIT for our code; bundled components keep their licenses">自有代码 MIT，第三方组件保留原许可</dd><dd class="spec-num">MIT</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="section" id="faq">
+    <div class="container">
+      <header class="sec-head">
+        <h2 data-en="Questions, answered">常见问题</h2>
+        <p class="sec-lead" data-en="The short answers. Full usage notes are in the repository.">简短回答。完整操作说明在仓库文档里。</p>
+      </header>
+      <div class="faq">
+        <details>
+          <summary data-en="Windows 11 already compresses files — why install this?">Windows 11 自带压缩，为什么还要装它？</summary>
+          <p data-en="The built-in tool only makes ZIP files and cannot open 7z or RAR. New7z creates 7z, ZIP and TAR, reads far more formats, and adds archive preview, an Explorer menu and file associations.">系统自带的压缩只支持 ZIP，打不开 7z 或 RAR。New7z 能创建 7z、ZIP、TAR，读取更多格式，还提供压缩包预览、资源管理器菜单和文件关联。</p>
+        </details>
+        <details>
+          <summary data-en="Do I need 7-Zip or the .NET runtime installed?">电脑没装 7-Zip，也能打开 .7z、.rar 吗？</summary>
+          <p data-en="Yes. The installer includes the complete 7-Zip engine and every runtime the app needs. It works offline and asks for no separate installation.">可以。安装包内含完整的 7-Zip 引擎和应用所需的全部运行库，离线可用，不需要另装 7-Zip 或 .NET 运行库。</p>
+        </details>
+        <details>
+          <summary data-en="Can it create RAR files?">RAR 文件可以压缩吗？</summary>
+          <p data-en="No. RAR is read and extracted only. To create archives, choose 7z, ZIP or TAR.">不能。RAR 只支持读取和解压，压缩请选择 7z、ZIP 或 TAR。</p>
+        </details>
+        <details>
+          <summary data-en="Does it need admin rights or an internet connection?">需要管理员权限或联网吗？</summary>
+          <p data-en="Neither. Installing to your user folder needs no admin rights, and compression, extraction and preview never go online. Only the update check contacts GitHub and Gitee, and you can turn it off in Settings.">都不需要。安装到当前用户目录不需要管理员权限；压缩、解压、预览全程不联网。只有检查更新会访问 GitHub 与 Gitee，可以在设置里关闭。</p>
+        </details>
+        <details>
+          <summary data-en="Why does SmartScreen warn on first run?">为什么首次运行会出现 SmartScreen 提示？</summary>
+          <p data-en="The current installer is not code-signed. Windows shows the warning for any unsigned download. You can verify the file against the SHA-256 published with the release, and the signature will come once a certificate is in place.">当前安装包尚未做发布者代码签名，Windows 对未签名下载会统一提示。可以先与同版本发布的 SHA-256 比对校验值；正式签名会在证书就绪后补上。</p>
+        </details>
+        <details>
+          <summary data-en="How do I uninstall it?">如何卸载？</summary>
+          <p data-en="Use Windows Settings → Installed apps → New7z. Uninstalling restores the Compress-to menu settings New7z changed.">在 Windows「设置 → 应用 → 已安装的应用」中找到 New7z 卸载；卸载会恢复 New7z 修改过的系统「压缩到」菜单设置。</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="download">
+    <div class="container">
+      <div class="download-panel">
+        <div class="download-head">
+          <h2 data-en="Download New7z 1.0.5">下载 New7z 1.0.5</h2>
+          <p data-en="Windows 11 x64. No admin rights, no extra runtime, ready offline.">Windows 11 x64。无需管理员权限，无需额外运行库，装完即用。</p>
+        </div>
+        <a class="filerow filerow-lg" href="https://github.com/outsideoftime/new-7z/releases/latest" rel="noopener">
+          <img class="filerow-icon" src="assets/formats/7z.png" alt="">
+          <span class="filerow-name">New7z-1.0.5-x64-Setup.exe</span>
+          <span class="filerow-size num">23.63 MiB</span>
+          <span class="filerow-os">Windows 11 x64</span>
+          <span class="filerow-cta">
+            <span data-en="GitHub">GitHub</span>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          </span>
+        </a>
+        <div class="download-actions">
+          <a class="btn btn-primary" href="https://github.com/outsideoftime/new-7z/releases/latest" rel="noopener" data-en="Download from GitHub">从 GitHub 下载</a>
+          <a class="btn btn-ghost" href="https://gitee.com/wgliangzero/new-7z/releases" rel="noopener" data-en="Gitee mirror">Gitee 镜像</a>
+        </div>
+        <ul class="download-links">
+          <li><a href="https://github.com/outsideoftime/new-7z/releases" rel="noopener" data-en="All releases">全部版本</a></li>
+          <li><a href="https://github.com/outsideoftime/new-7z/releases/latest/download/SHA256SUMS.txt" rel="noopener">SHA256SUMS.txt</a></li>
+          <li><a href="https://github.com/outsideoftime/new-7z/blob/main/docs/操作说明.md" rel="noopener" data-en="Usage notes">操作说明</a></li>
+          <li><a href="https://github.com/outsideoftime/new-7z/blob/main/docs/安装包发布.md" rel="noopener" data-en="Install notes">安装与分发</a></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="footer">
+  <div class="container footer-grid">
+    <div class="footer-brand">
+      <div class="brand">
+        <img src="assets/logo.png" alt="" width="26" height="26">
+        <span class="brand-name">New7z</span>
+      </div>
+      <p data-en="An open-source Windows 11 archiver with the full 7-Zip engine. Built with WinUI 3.">面向 Windows 11 的开源压缩 / 解压软件，内置完整 7-Zip 引擎，使用 WinUI 3 构建。</p>
+      <p class="fineprint" data-en="Screenshots and icons on this page come from the product itself.">本页截图与图标均来自产品本身。</p>
+    </div>
+    <nav class="footer-col" aria-label="项目链接">
+      <h3 data-en="Project">项目</h3>
+      <a href="https://github.com/outsideoftime/new-7z" rel="noopener">GitHub</a>
+      <a href="https://gitee.com/wgliangzero/new-7z" rel="noopener">Gitee</a>
+      <a href="https://github.com/outsideoftime/new-7z/releases" rel="noopener" data-en="Releases">版本发布</a>
+      <a href="https://github.com/outsideoftime/new-7z/blob/main/LICENSE" rel="noopener" data-en="MIT license">MIT 许可</a>
+    </nav>
+    <nav class="footer-col" aria-label="文档链接">
+      <h3 data-en="Docs">文档</h3>
+      <a href="https://github.com/outsideoftime/new-7z/blob/main/docs/操作说明.md" rel="noopener" data-en="Usage">操作说明</a>
+      <a href="https://github.com/outsideoftime/new-7z/blob/main/docs/功能设计.md" rel="noopener" data-en="Design">功能设计</a>
+      <a href="https://github.com/outsideoftime/new-7z/blob/main/PRIVACY.md" rel="noopener" data-en="Privacy">隐私说明</a>
+      <a href="https://github.com/outsideoftime/new-7z/blob/main/THIRD-PARTY-NOTICES.md" rel="noopener" data-en="Third-party notices">第三方许可</a>
+    </nav>
+  </div>
+  <div class="container footer-base">
+    <span data-en="New7z · Open source under the MIT license">New7z · 以 MIT 许可开源</span>
+    <span class="num" data-en="Current release 1.0.5 · Windows 11 x64">当前版本 1.0.5 · Windows 11 x64</span>
+  </div>
+</footer>
+
+<script src="site.js" defer></script>
+</body>
+</html>

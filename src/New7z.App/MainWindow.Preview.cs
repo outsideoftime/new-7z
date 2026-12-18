@@ -68,9 +68,8 @@ public sealed partial class MainWindow
         var previewWindow=new Window{Title=initial.Name+" · New7z"};
         previewWindowPointer=previewWindow;
         if(previewWindow.AppWindow.Presenter is OverlappedPresenter presenter){presenter.SetBorderAndTitleBar(true,false);presenter.IsMaximizable=true;}
-        WindowAppearance.ApplyIcon(previewWindow);
-
         var root=new Grid{RequestedTheme=Root.RequestedTheme,Background=(Brush)Application.Current.Resources["ApplicationPageBackgroundThemeBrush"]};
+        WindowAppearance.ApplyIconsOnLoad(previewWindow,root);
         root.RowDefinitions.Add(new(){Height=new GridLength(44)});
         root.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
         var header=new Grid{Padding=new Thickness(20,0,12,0),ColumnSpacing=10,Background=new SolidColorBrush(Microsoft.UI.Colors.Transparent)};

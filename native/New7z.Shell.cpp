@@ -5,12 +5,16 @@
 #include <shobjidl.h>
 #include <shlobj.h>
 #include <shlwapi.h>
+#include <roapi.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Data.Json.h>
 #include <string>
 #include <string_view>
 #include <vector>
 #include <atomic>
 #include <algorithm>
 #include <iterator>
+#include <limits>
 
 // {642CF40A-831E-42A9-AC63-F5A0ABDD5C17}
 const CLSID CLSID_New7z={0x642cf40a,0x831e,0x42a9,{0xac,0x63,0xf5,0xa0,0xab,0xdd,0x5c,0x17}};
@@ -48,12 +52,74 @@ static DWORD canonicalBit(const std::wstring& action){
  if(action==L"hash")return 4096;if(action==L"hash-crc32")return 512;if(action==L"hash-sha1")return 1024;if(action==L"hash-sha256")return 2048;if(action==L"hash-all")return 8192;
  return commandBit(action);
 }
-static DWORD preference(const wchar_t* name,DWORD fallback){DWORD value=0,bytes=sizeof(value);return RegGetValueW(HKEY_CURRENT_USER,L"Software\\New7z\\Explorer",name,RRF_RT_REG_DWORD,nullptr,&value,&bytes)==ERROR_SUCCESS?value:fallback;}
+static DWORD registryPreference(const wchar_t* name,DWORD fallback){DWORD value=0,bytes=sizeof(value);return RegGetValueW(HKEY_CURRENT_USER,L"Software\\New7z\\Explorer",name,RRF_RT_REG_DWORD,nullptr,&value,&bytes)==ERROR_SUCCESS?value:fallback;}
 static constexpr DWORD kCommandMask=1023;
 static constexpr DWORD kDefaultCommands=511;
+static std::wstring sharedFolder(){
+ PWSTR profile=nullptr;
+ if(FAILED(SHGetKnownFolderPath(FOLDERID_Profile,0,nullptr,&profile)))return {};
+ std::wstring result(profile);CoTaskMemFree(profile);return result+L"\\.new7z-shared";
+}
+static bool regularDirectory(const std::wstring& path){
+ auto attributes=GetFileAttributesW(path.c_str());
+ return attributes!=INVALID_FILE_ATTRIBUTES&&(attributes&FILE_ATTRIBUTE_DIRECTORY)&&!(attributes&FILE_ATTRIBUTE_REPARSE_POINT);
+}
+
+struct MenuPreferences{bool enabled;DWORD commands;bool english;};
+struct RuntimeApartment{
+ HRESULT status=RoInitialize(RO_INIT_SINGLETHREADED);
+ RuntimeApartment(){if(status==RPC_E_CHANGED_MODE)status=RoInitialize(RO_INIT_MULTITHREADED);}
+ ~RuntimeApartment(){if(SUCCEEDED(status))RoUninitialize();}
+};
 // 255 was "all commands" before the TAR command existed; expand it once. Hash stays off unless chosen.
-static DWORD commands(){DWORD value=preference(L"Commands",kDefaultCommands),version=preference(L"CommandsVersion",0);if(value==255&&version<2)value=kDefaultCommands;return value&kCommandMask;}
-static bool english(){wchar_t language[8]{};DWORD bytes=sizeof(language);if(RegGetValueW(HKEY_CURRENT_USER,L"Software\\New7z\\Explorer",L"Language",RRF_RT_REG_SZ,nullptr,language,&bytes)==ERROR_SUCCESS)return _wcsicmp(language,L"en")==0;return PRIMARYLANGID(GetUserDefaultUILanguage())!=LANG_CHINESE;}
+static DWORD effectiveCommands(DWORD commands,int version){return (commands==255&&version<2?kDefaultCommands:commands)&kCommandMask;}
+
+static bool readSharedPreferences(MenuPreferences& settings){
+ auto folder=sharedFolder();if(folder.empty()||!regularDirectory(folder))return false;
+ auto path=folder+L"\\explorer.json";
+ auto attributes=GetFileAttributesW(path.c_str());
+ if(attributes==INVALID_FILE_ATTRIBUTES||(attributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return false;
+ HANDLE file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+ if(file==INVALID_HANDLE_VALUE)return false;
+ char bytes[4097];DWORD read=0;
+ const BOOL ok=ReadFile(file,bytes,sizeof(bytes),&read,nullptr);CloseHandle(file);
+ if(!ok||read==0||read==sizeof(bytes))return false;
+ std::string_view json(bytes,read);
+ if(json.substr(0,3)=="\xEF\xBB\xBF")json.remove_prefix(3);
+ RuntimeApartment apartment;
+ if(FAILED(apartment.status))return false;
+ using namespace winrt::Windows::Data::Json;
+ JsonObject data{nullptr};
+ if(!JsonObject::TryParse(winrt::to_hstring(json),data))return false;
+ const auto integer=[&](const wchar_t* key){
+   const auto number=data.GetNamedNumber(key);
+   if(!(number>=std::numeric_limits<int>::min()&&number<=std::numeric_limits<int>::max()))throw winrt::hresult_invalid_argument();
+   auto value=static_cast<int>(number);
+   if(value!=number)throw winrt::hresult_invalid_argument();
+   return value;
+ };
+ const auto enabled=integer(L"MenuEnabled"),close=integer(L"AutoCloseOnSuccess");
+ if((enabled!=0&&enabled!=1)||(close!=0&&close!=1))return false;
+ auto language=data.GetNamedValue(L"Language",nullptr);
+ if(language&&language.ValueType()!=JsonValueType::Null){
+   const auto name=language.GetString();
+   if(name!=L"en"&&name!=L"zh")return false;
+   settings.english=name==L"en";
+ }
+ settings.enabled=enabled!=0;
+ settings.commands=effectiveCommands(static_cast<DWORD>(integer(L"Commands")),integer(L"CommandsVersion"));
+ return true;
+}
+
+static MenuPreferences menuPreferences(){
+ const bool systemEnglish=PRIMARYLANGID(GetUserDefaultUILanguage())!=LANG_CHINESE;
+ MenuPreferences shared{true,kDefaultCommands,systemEnglish};
+ try{if(readSharedPreferences(shared))return shared;}catch(...){}
+ wchar_t language[8]{};DWORD bytes=sizeof(language);
+ const bool english=RegGetValueW(HKEY_CURRENT_USER,L"Software\\New7z\\Explorer",L"Language",RRF_RT_REG_SZ,nullptr,language,&bytes)==ERROR_SUCCESS?_wcsicmp(language,L"en")==0:systemEnglish;
+ return {registryPreference(L"MenuEnabled",1)!=0,
+   effectiveCommands(registryPreference(L"Commands",kDefaultCommands),static_cast<int>(registryPreference(L"CommandsVersion",0))),english};
+}
 static std::wstring appPath(){wchar_t path[32768];GetModuleFileNameW(moduleHandle,path,32768);PathRemoveFileSpecW(path);return std::wstring(path)+L"\\New7z.App.exe";}
 static std::vector<std::wstring> getPaths(IShellItemArray* items){std::vector<std::wstring> paths;if(!items)return paths;DWORD count=0;items->GetCount(&count);if(count>10000)return paths;for(DWORD i=0;i<count;i++){IShellItem* item=nullptr;PWSTR path=nullptr;if(SUCCEEDED(items->GetItemAt(i,&item))){if(SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&path))){paths.emplace_back(path);CoTaskMemFree(path);}item->Release();}}return paths;}
 static bool archive(const std::wstring& path){
@@ -88,9 +154,15 @@ static BOOL createDetached(const std::wstring& executable,std::wstring& command,
 }
 static HRESULT dispatch(const std::wstring& action,const std::vector<std::wstring>& paths){
  if(paths.empty())return E_INVALIDARG;
- wchar_t base[32768];if(!GetEnvironmentVariableW(L"LOCALAPPDATA",base,32768))return E_FAIL;
- auto directory=std::wstring(base)+L"\\New7z\\Requests";int made=SHCreateDirectoryExW(nullptr,directory.c_str(),nullptr);if(made!=ERROR_SUCCESS&&made!=ERROR_ALREADY_EXISTS&&made!=ERROR_FILE_EXISTS)return HRESULT_FROM_WIN32(made);
- GUID guid;CoCreateGuid(&guid);wchar_t id[40];StringFromGUID2(guid,id,40);auto file=directory+L"\\"+id+L".json";
+ const auto root=sharedFolder();if(root.empty())return E_FAIL;
+ const auto directory=root+L"\\Requests";
+ for(const auto* path:{&root,&directory}){
+   const auto status=SHCreateDirectoryExW(nullptr,path->c_str(),nullptr);
+   if(status!=ERROR_SUCCESS&&status!=ERROR_ALREADY_EXISTS&&status!=ERROR_FILE_EXISTS)return HRESULT_FROM_WIN32(status);
+   if(!regularDirectory(*path))return HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
+ }
+ GUID guid;const auto generated=CoCreateGuid(&guid);if(FAILED(generated))return generated;
+ wchar_t id[40];StringFromGUID2(guid,id,40);auto file=directory+L"\\"+id+L".json";
  std::wstring json=L"{\"Action\":"+quoteJson(action)+L",\"Paths\":[";for(size_t i=0;i<paths.size();i++){if(i)json+=L",";json+=quoteJson(paths[i]);}json+=L"]}";
  int length=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,json.c_str(),int(json.size()),nullptr,0,nullptr,nullptr);if(length<=0||length>1024*1024)return E_INVALIDARG;std::string utf8(length,0);WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,json.c_str(),int(json.size()),utf8.data(),length,nullptr,nullptr);
  HANDLE output=CreateFileW(file.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);if(output==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());DWORD written=0;BOOL ok=WriteFile(output,utf8.data(),DWORD(utf8.size()),&written,nullptr);CloseHandle(output);if(!ok||written!=utf8.size()){DeleteFileW(file.c_str());return E_FAIL;}
@@ -120,7 +192,7 @@ public:
  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out)override{*out=nullptr;if(id==IID_IUnknown||id==__uuidof(IExplorerCommand))*out=this;else return E_NOINTERFACE;AddRef();return S_OK;}
  ULONG STDMETHODCALLTYPE AddRef()override{return ++refs;}ULONG STDMETHODCALLTYPE Release()override{auto n=--refs;if(!n)delete this;return n;}
  HRESULT STDMETHODCALLTYPE GetTitle(IShellItemArray* items,PWSTR* title)override{
-  if(items)cached=getPaths(items);const bool en=english();std::wstring text=L"New7z";
+  if(items)cached=getPaths(items);const bool en=menuPreferences().english;std::wstring text=L"New7z";
   if(action==L"open")text=en?L"Open with New7z":L"用 New7z 打开";else if(action==L"extract-named")text=en?L"Smart Extract":L"智能解压";
   else if(action==L"extract-to")text=en?L"Extract to…":L"解压到…";else if(action==L"extract-here")text=en?L"Extract here":L"解压到当前文件夹";else if(action==L"test")text=en?L"Test archive":L"测试完整性";
   else if(action==L"create")text=en?L"New archive…":L"新建压缩包…";else if(action==L"create-7z")text=en?L"Compress to 7Z":L"压缩为 7Z";else if(action==L"create-zip")text=en?L"Compress to ZIP":L"压缩为 ZIP";else if(action==L"create-tar")text=en?L"Compress to TAR":L"压缩为 TAR";
@@ -129,19 +201,20 @@ public:
  }
  HRESULT STDMETHODCALLTYPE GetIcon(IShellItemArray*,PWSTR* icon)override{wchar_t path[32768];GetModuleFileNameW(moduleHandle,path,32768);return SHStrDupW((std::wstring(path)+L",-101").c_str(),icon);}
  HRESULT STDMETHODCALLTYPE GetToolTip(IShellItemArray*,PWSTR* tooltip)override{
-  if(action==L"extract-named")return SHStrDupW(english()?L"Extract a single top-level item here; put multiple items in a named folder":L"单个顶层项目直接解压；多个顶层项目解压到同名文件夹",tooltip);
-  if(action==L"hash"||action.rfind(L"hash-",0)==0)return SHStrDupW(english()?L"Calculate checksums for the selected files":L"计算所选文件的校验和",tooltip);
-  return SHStrDupW(english()?L"Compress or extract files with New7z":L"使用 New7z 压缩或解压文件",tooltip);
+  const bool en=menuPreferences().english;
+  if(action==L"extract-named")return SHStrDupW(en?L"Extract a single top-level item here; put multiple items in a named folder":L"单个顶层项目直接解压；多个顶层项目解压到同名文件夹",tooltip);
+  if(action==L"hash"||action.rfind(L"hash-",0)==0)return SHStrDupW(en?L"Calculate checksums for the selected files":L"计算所选文件的校验和",tooltip);
+  return SHStrDupW(en?L"Compress or extract files with New7z":L"使用 New7z 压缩或解压文件",tooltip);
  }
  HRESULT STDMETHODCALLTYPE GetCanonicalName(GUID* id)override{*id=canonicalBase;id->Data1^=canonicalBit(action);return S_OK;}
- HRESULT STDMETHODCALLTYPE GetState(IShellItemArray* items,BOOL,EXPCMDSTATE* state)override{if(items)cached=getPaths(items);auto mask=commands()&selectionMask(cached);*state=preference(L"MenuEnabled",1)&&(action.empty()?mask!=0:(mask&commandBit(action))!=0)?ECS_ENABLED:ECS_HIDDEN;return S_OK;}
- HRESULT STDMETHODCALLTYPE Invoke(IShellItemArray* items,IBindCtx*)override{try{if(!preference(L"MenuEnabled",1)||!(commands()&commandBit(action)))return E_ACCESSDENIED;return dispatch(action,getPaths(items));}catch(...){return E_OUTOFMEMORY;}}
+ HRESULT STDMETHODCALLTYPE GetState(IShellItemArray* items,BOOL,EXPCMDSTATE* state)override{if(items)cached=getPaths(items);const auto preferences=menuPreferences();auto mask=preferences.commands&selectionMask(cached);*state=preferences.enabled&&(action.empty()?mask!=0:(mask&commandBit(action))!=0)?ECS_ENABLED:ECS_HIDDEN;return S_OK;}
+ HRESULT STDMETHODCALLTYPE Invoke(IShellItemArray* items,IBindCtx*)override{try{const auto preferences=menuPreferences();if(!preferences.enabled||!(preferences.commands&commandBit(action)))return E_ACCESSDENIED;return dispatch(action,getPaths(items));}catch(...){return E_OUTOFMEMORY;}}
  HRESULT STDMETHODCALLTYPE GetFlags(EXPCMDFLAGS* flags)override{*flags=action.empty()||action==L"hash"?ECF_HASSUBCOMMANDS:ECF_DEFAULT;return S_OK;}
  HRESULT STDMETHODCALLTYPE EnumSubCommands(IEnumExplorerCommand** result)override{
   *result=nullptr;
   if(action==L"hash")return E_NOTIMPL;
   if(!action.empty())return E_NOTIMPL;std::vector<IExplorerCommand*> list;
-  auto mask=preference(L"MenuEnabled",1)?commands():0;
+  const auto preferences=menuPreferences();auto mask=preferences.enabled?preferences.commands:0;
   auto add=[&](const wchar_t* verb){if(mask&commandBit(verb))list.push_back(new Command(verb,cached,canonicalBase));};
   if(allArchives(cached)){if(cached.size()==1)add(L"open");for(auto verb:{L"extract-named",L"extract-to"})add(verb);if(cached.size()==1)add(L"extract-here");add(L"test");}
   else for(auto verb:{L"create",L"create-7z",L"create-zip",L"create-tar"})add(verb);

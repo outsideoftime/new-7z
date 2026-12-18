@@ -5,10 +5,21 @@ public partial class App:Application
 {
     public static MainWindow? Window { get; private set; }
     private Microsoft.UI.Xaml.Window? taskWindow;
-    public App(){InitializeComponent();UnhandledException+=(_,e)=>{try{var folder=System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"New7z");Directory.CreateDirectory(folder);System.IO.File.AppendAllText(System.IO.Path.Combine(folder,"error.log"),DateTimeOffset.Now.ToString("o")+" "+e.Exception+Environment.NewLine);}catch{}};}
+    public App(){InitializeComponent();UnhandledException+=(_,e)=>LogError(e.Exception);}
+    private static void LogError(Exception error)
+    {
+        try
+        {
+            var folder=UserSettings.Folder;Directory.CreateDirectory(folder);
+            File.AppendAllText(Path.Combine(folder,"error.log"),DateTimeOffset.Now.ToString("o")+" "+error+Environment.NewLine);
+        }
+        catch{}
+    }
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         var settings=UserSettings.Load();Loc.Language=Loc.Resolve(settings.Language);
+        try{new ExplorerPreferencesStore(!AppEnvironment.IsStoreBuild).Initialize();}
+        catch(Exception ex){LogError(ex);}
         var command=Environment.GetCommandLineArgs().Skip(1).ToArray();
         if(command.Length==2&&command[0]=="--shell-request")
         {

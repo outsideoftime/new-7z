@@ -5,7 +5,8 @@ $pointer=if($Architecture -eq 'x64'){'latest-installer-payload.txt'}else{"latest
 if(!$PayloadDirectory){$PayloadDirectory=(Get-Content "$projectRoot/artifacts/$pointer" -Raw).Trim()}
 if(!$IsccPath){$IsccPath="$projectRoot/artifacts/tools/InnoSetup/ISCC.exe"}
 $releaseDirectory=if($Architecture -eq 'x64'){"$projectRoot/artifacts/releases"}else{"$projectRoot/artifacts/releases/$Architecture"}
-$manifest=Get-Content "$releaseDirectory/release-manifest.json" -Raw | ConvertFrom-Json
+$manifestName=if($Architecture -eq 'x64'){'release-manifest.json'}else{"release-manifest-$Architecture.json"}
+$manifest=Get-Content "$releaseDirectory/$manifestName" -Raw | ConvertFrom-Json
 if($manifest.Architecture -ne $Architecture){throw 'Installer test architecture does not match the payload.'}
 $fixture=Join-Path $projectRoot ('artifacts/install-test-'+[guid]::NewGuid().ToString('N'))
 $install=Join-Path $fixture '中文 安装目录'

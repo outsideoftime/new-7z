@@ -135,12 +135,6 @@
           </uap:FileTypeAssociation>
         </uap:Extension>
         <uap:Extension Category="windows.fileTypeAssociation">
-          <uap:FileTypeAssociation Name="new7z-chm">
-            <uap:Logo>Assets\Formats\chm.png</uap:Logo>
-            <uap:SupportedFileTypes><uap:FileType>.chm</uap:FileType></uap:SupportedFileTypes>
-          </uap:FileTypeAssociation>
-        </uap:Extension>
-        <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="new7z-cpio">
             <uap:Logo>Assets\Formats\cpio.png</uap:Logo>
             <uap:SupportedFileTypes><uap:FileType>.cpio</uap:FileType></uap:SupportedFileTypes>
@@ -347,3 +341,7 @@
     <rescap:Capability Name="runFullTrust" />
   </Capabilities>
 </Package>
+
+
+
+

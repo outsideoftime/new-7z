@@ -100,13 +100,20 @@ API int __cdecl NzRecycleArchive(const wchar_t* path,HANDLE source,int (__cdecl 
   Ptr<IShellItem> item;
   hr=SHCreateItemFromParsingName(path,nullptr,IID_PPV_ARGS(item.out()));
   if(FAILED(hr))return hr;
+  // Capture the original Shell item ID while the archive is still in its folder.
+  PIDLIST_ABSOLUTE sourceId=nullptr;
+  SHGetIDListFromObject(item.p,&sourceId);
+  const std::unique_ptr<ITEMIDLIST_ABSOLUTE,decltype(&CoTaskMemFree)> originalItem(sourceId,CoTaskMemFree);
   Ptr<RecycleOnlySink> sink;sink.p=new(std::nothrow) RecycleOnlySink(source,isCancelled);
   if(!sink.p)return E_OUTOFMEMORY;
   if(FAILED(hr=operation->DeleteItem(item.p,sink.p)))return hr;
   if(FAILED(hr=operation->PerformOperations()))return hr;
   BOOL aborted=FALSE;
   if(FAILED(hr=operation->GetAnyOperationsAborted(&aborted)))return hr;
-  return !aborted&&sink->recycled?S_OK:E_ABORT;
+  if(aborted||!sink->recycled)return E_ABORT;
+  if(originalItem)SHChangeNotify(SHCNE_DELETE,SHCNF_IDLIST|SHCNF_FLUSH,originalItem.get(),nullptr);
+  else SHChangeNotify(SHCNE_DELETE,SHCNF_PATHW|SHCNF_FLUSH,path,nullptr);
+  return S_OK;
 }
 struct Variant{PROPVARIANT v{};~Variant(){PropVariantClear(&v);}};
 struct Status {

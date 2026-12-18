@@ -1,4 +1,5 @@
 using Microsoft.UI;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Windows.UI;
@@ -6,7 +7,27 @@ namespace New7z.App;
 
 internal static class WindowAppearance
 {
-    public static void ApplyIcon(Window window)=>window.AppWindow.SetIcon(System.IO.Path.Combine(AppContext.BaseDirectory,"Assets","New7z.ico"));
+    private static readonly string IconPath=System.IO.Path.Combine(AppContext.BaseDirectory,"Assets","New7z.ico");
+
+    public static void ApplyIconsOnLoad(Window window,FrameworkElement root)
+    {
+        var closed=false;
+        window.Closed+=(_,_)=>closed=true;
+        root.Loaded+=OnLoaded;
+
+        void OnLoaded(object sender,RoutedEventArgs args)
+        {
+            root.Loaded-=OnLoaded;
+            root.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low,()=>
+            {
+                if(closed)return;
+                var appWindow=window.AppWindow;
+                appWindow.SetIcon(IconPath);
+                appWindow.SetTaskbarIcon(IconPath);
+            });
+        }
+    }
+
     public static void ApplyTheme(FrameworkElement root)=>root.RequestedTheme=UserSettings.Load().Theme switch
     {"浅色" or "light"=>ElementTheme.Light,"深色" or "dark"=>ElementTheme.Dark,_=>ElementTheme.Default};
     // Caption button colors come from the system app theme, not from the window's XAML theme.

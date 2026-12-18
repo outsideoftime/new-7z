@@ -39,7 +39,7 @@ internal sealed class HashWindow:Window
         buttons.Children.Add(copy);buttons.Children.Add(close);
         Grid.SetRow(buttons,3);root.Children.Add(buttons);
         Content=root;Title="New7z · "+T("哈希值","CRC SHA");
-        WindowAppearance.ApplyIcon(this);WindowAppearance.ApplyTheme(root);WindowAppearance.ApplyCaptionButtons(AppWindow,root.RequestedTheme);
+        WindowAppearance.ApplyIconsOnLoad(this,root);WindowAppearance.ApplyTheme(root);WindowAppearance.ApplyCaptionButtons(AppWindow,root.RequestedTheme);
         AppWindow.Resize(new Windows.Graphics.SizeInt32(640,420));
         if(AppWindow.Presenter is OverlappedPresenter presenter)presenter.IsMaximizable=false;
         Closed+=(_,_)=>{closed=true;cancellation.Cancel();cancellation.Dispose();};

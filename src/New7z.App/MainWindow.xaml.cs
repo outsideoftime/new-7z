@@ -66,10 +66,10 @@ public sealed partial class MainWindow:Window
         AppWindow.Closing+=OnClosing;
         initialized=true;Root.ActualThemeChanged+=(_,_)=>WindowAppearance.ApplyCaptionButtons(AppWindow,Root.ActualTheme);
         ApplyLanguage();ApplyTheme();ApplyIcon();ShowHome();
+        WindowAppearance.ApplyIconsOnLoad(this,Root);
         Root.AllowDrop=true;Root.DragOver+=(_,e)=>UpdateDragOver(e);Root.Drop+=FilesDropped;
         Root.Loaded+=async(_,_)=>{
             ApplyLanguage();
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,()=>WindowAppearance.ApplyIcon(this));
             AppWindow.Changed+=(_,e)=>{if(e.DidSizeChange||e.DidPresenterChange)ScheduleRememberWindow();};
             var launchArgs=Environment.GetCommandLineArgs().Skip(1).ToArray();
             if(launchArgs.Length==2&&launchArgs[0]=="--measure-startup")

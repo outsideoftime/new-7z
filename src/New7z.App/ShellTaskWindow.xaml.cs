@@ -49,7 +49,7 @@ public sealed partial class ShellTaskWindow:Window
             presenter.SetBorderAndTitleBar(true,false);
             presenter.IsMaximizable=false;
         }
-        WindowAppearance.ApplyIcon(this);WindowAppearance.ApplyTheme(Root);
+        WindowAppearance.ApplyIconsOnLoad(this,Root);WindowAppearance.ApplyTheme(Root);
         BrandImage.Source=new BitmapImage(new Uri(System.IO.Path.Combine(AppContext.BaseDirectory,"Assets","logo.png")));
         Root.Loaded+=Loaded;AppWindow.Closing+=Closing;
         Closed+=(_,_)=>{windowClosed=true;cancellation.Dispose();};

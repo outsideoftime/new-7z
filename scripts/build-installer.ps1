@@ -90,7 +90,8 @@ try{
  $payloadBytes=[Text.Encoding]::UTF8.GetBytes(($hashes | ConvertTo-Json -Depth 4 -Compress))
  $buildId=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($payloadBytes)).Substring(0,12).ToLowerInvariant()
  if((Test-Path "$payload/onnxruntime.dll") -or (Test-Path "$payload/DirectML.dll")){throw 'Unused AI/ML runtime leaked into the installer.'}
- [pscustomobject]@{Version=$version;Author='New7z';License='MIT (own code), third-party licenses retained';BuildId=$buildId;Architecture=$Architecture;Trimmed=(!$Untrimmed);Signed=[bool]$SigningCertificateThumbprint;Files=$hashes} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$release/release-manifest.json" -Encoding utf8
+ $manifestName=if($Architecture -eq 'x64'){'release-manifest.json'}else{"release-manifest-$Architecture.json"}
+ [pscustomobject]@{Version=$version;Author='New7z';License='MIT (own code), third-party licenses retained';BuildId=$buildId;Architecture=$Architecture;Trimmed=(!$Untrimmed);Signed=[bool]$SigningCertificateThumbprint;Files=$hashes} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$release/$manifestName" -Encoding utf8
  $pointer=if($Architecture -eq 'x64'){'latest-installer-payload.txt'}else{"latest-installer-payload-$Architecture.txt"}
  Set-Content -LiteralPath "$projectRoot/artifacts/$pointer" -Value $payload
  & $IsccPath /Q "/DAppVersion=$version" "/DBuildId=$buildId" "/DPayloadDir=$payload" "/DReleaseDir=$release" "/DTargetArchitecture=$Architecture" installer/New7z.iss

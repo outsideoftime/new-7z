@@ -57,8 +57,11 @@ function Preferences([switch]$ExceptCompressMenu) {
  if(!$key){if($ExceptCompressMenu){return ''};return '<absent>'}
  try{$names=@($key.GetValueNames() | Sort-Object);if($ExceptCompressMenu){$names=@($names | Where-Object {$_ -ne 'HideWindowsCompressMenu' -and $_ -ne 'Language'})};return (@($names | ForEach-Object {"$_=$($key.GetValue($_))"}) -join ';')}finally{$key.Dispose()}
 }
-$preferencesBefore=Preferences -ExceptCompressMenu
 $appProcess=$null
+# Legacy menu values are mirrored on app start and on every preference change, so
+# the baseline has to be taken after the installed app has run once, right before
+# the upgrade; values written earlier would otherwise look like a regression.
+function Capture-Preferences{$script:preferencesBefore=Preferences -ExceptCompressMenu}
 function Check([bool]$Condition,[string]$Name){if(!$Condition){throw "FAIL: $Name"};$checks.Add($Name);Write-Host "PASS $Name"}
 function Wait-Integration([datetime]$SinceUtc){
  $statePath=Join-Path $install 'installation.json'
@@ -178,6 +181,7 @@ try{
  }
  Check ($menuLanguage -in @('zh','en')) 'app records Explorer menu language'
  if(!$appProcess.CloseMainWindow() -or !$appProcess.WaitForExit(10000)){throw 'Installed app did not close after normal startup verification.'}
+ Capture-Preferences
  $oldRuntime=Join-Path $install 'Versions/0.0.9-oldtest'
  New-Item -ItemType Directory -Path $oldRuntime -Force | Out-Null
  Set-Content -LiteralPath (Join-Path $oldRuntime 'old.txt') -Value 'old version'

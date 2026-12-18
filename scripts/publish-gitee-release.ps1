@@ -22,7 +22,8 @@ if(!$Assets){
  $Assets=@((Join-Path $releaseDir "New7z-$version-$Architecture-Setup.exe"))
  $win10Setup=Join-Path $releaseDir "New7z-$version-win10-x64-Setup.exe"
  if($Architecture -eq 'x64' -and (Test-Path -LiteralPath $win10Setup)){$Assets+=$win10Setup}
- $Assets+=@((Join-Path $releaseDir 'SHA256SUMS.txt'),(Join-Path $releaseDir 'release-manifest.json'))}
+ $manifest=if($Architecture -eq 'x64'){'release-manifest.json'}else{"release-manifest-$Architecture.json"}
+ $Assets+=@((Join-Path $releaseDir 'SHA256SUMS.txt'),(Join-Path $releaseDir $manifest))}
 $notes=Get-Content -LiteralPath $NotesFile -Raw
 $api="https://gitee.com/api/v5/repos/$Repo"
 $release=$null

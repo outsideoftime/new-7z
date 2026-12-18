@@ -51,6 +51,6 @@ jobs:
           path: |
             ${{ matrix.release }}/*-Setup.exe
             ${{ matrix.release }}/SHA256SUMS.txt
-            ${{ matrix.release }}/release-manifest.json
+            ${{ matrix.release }}/release-manifest*.json
             docs/installer-tests.json
             docs/shell-preferences-tests.txt

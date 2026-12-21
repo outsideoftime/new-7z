@@ -13,7 +13,7 @@ internal static class StreamArchive
         return stream.Read(signature)==4&&(signature.SequenceEqual(new byte[]{4,34,77,24})||signature.SequenceEqual(new byte[]{40,181,47,253}));
     }
     private static bool IsZstd(string path){using var input=File.OpenRead(path);return input.ReadByte()==40;}
-    private static ulong Copy(string path,Stream? destination,ulong limit,CancellationToken cancellation,IProgress<EngineProgress>? progress=null)
+    internal static ulong Copy(string path,Stream? destination,ulong limit,CancellationToken cancellation,IProgress<EngineProgress>? progress=null)
     {
         using var input=File.OpenRead(path);using Stream decoder=IsZstd(path)?new ZstdSharp.DecompressionStream(input):LZ4Stream.Decode(input);
         var buffer=new byte[64*1024];ulong count=0;var timer=Stopwatch.StartNew();

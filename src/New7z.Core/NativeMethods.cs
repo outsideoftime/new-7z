@@ -10,7 +10,7 @@ internal static class NativeMethods
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int ExtractItemCallback(uint index, int stage, IntPtr context);
     internal delegate int CheckedBatchExtractor(string path,string? password,uint[] indices,string[] outputs,ulong[] limits,uint count,
-        ExtractItemCallback itemCallback,ProgressCallback progress,IntPtr context,string[] expected);
+        ExtractItemCallback itemCallback,ProgressCallback progress,IntPtr context,string[] expected,ulong maxTotalBytes);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int DragPrepareCallback(IntPtr progress,IntPtr context);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -31,6 +31,7 @@ internal static class NativeMethods
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int NzArchiveDragWasTransferred(IntPtr session);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern void NzReleaseArchiveDragData(IntPtr session);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl, CharSet=CharSet.Unicode)] internal static extern int NzList(string path, string? password,uint metadataMask,out IntPtr json,ProgressCallback progress,IntPtr context);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl, CharSet=CharSet.Unicode)] internal static extern int NzIsTar(string path,ProgressCallback progress,IntPtr context);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl, CharSet=CharSet.Unicode)] internal static extern int NzComment(string path, string? password, out IntPtr comment, ProgressCallback progress, IntPtr context);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl, CharSet=CharSet.Unicode)] internal static extern int NzExtract(string path, string? password, uint index, string? output, ulong limit, out IntPtr data, out ulong size, ProgressCallback progress, IntPtr context);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl, CharSet=CharSet.Unicode)] internal static extern int NzExtractChecked(string path,string? password,uint index,string? output,ulong limit,out IntPtr data,out ulong size,ProgressCallback progress,IntPtr context,string expected);
@@ -45,13 +46,13 @@ internal static class NativeMethods
         [MarshalAs(UnmanagedType.LPArray,ArraySubType=UnmanagedType.LPWStr,SizeParamIndex=5)] string[] outputs,
         [MarshalAs(UnmanagedType.LPArray,ArraySubType=UnmanagedType.U8,SizeParamIndex=5)] ulong[] limits,uint count,
         ExtractItemCallback itemCallback,ProgressCallback progress,IntPtr context,
-        [MarshalAs(UnmanagedType.LPArray,ArraySubType=UnmanagedType.LPWStr,SizeParamIndex=5)] string[] expected);
+        [MarshalAs(UnmanagedType.LPArray,ArraySubType=UnmanagedType.LPWStr,SizeParamIndex=5)] string[] expected,ulong maxTotalBytes);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl, CharSet=CharSet.Unicode)] internal static extern int NzExtractBatchForRecycle(string path,string? password,
         [MarshalAs(UnmanagedType.LPArray,ArraySubType=UnmanagedType.U4,SizeParamIndex=5)] uint[] indices,
         [MarshalAs(UnmanagedType.LPArray,ArraySubType=UnmanagedType.LPWStr,SizeParamIndex=5)] string[] outputs,
         [MarshalAs(UnmanagedType.LPArray,ArraySubType=UnmanagedType.U8,SizeParamIndex=5)] ulong[] limits,uint count,
         ExtractItemCallback itemCallback,ProgressCallback progress,IntPtr context,
-        [MarshalAs(UnmanagedType.LPArray,ArraySubType=UnmanagedType.LPWStr,SizeParamIndex=5)] string[] expected);
+        [MarshalAs(UnmanagedType.LPArray,ArraySubType=UnmanagedType.LPWStr,SizeParamIndex=5)] string[] expected,ulong maxTotalBytes);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl, CharSet=CharSet.Unicode)] internal static extern int NzTest(string path, string? password, ProgressCallback progress, IntPtr context);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl, CharSet=CharSet.Unicode)] internal static extern int NzCreate(string path, int format, int level, string? method, string? password, int encryptNames,
         [MarshalAs(UnmanagedType.LPArray, ArraySubType=UnmanagedType.LPWStr,SizeParamIndex=7)] string[] paths,

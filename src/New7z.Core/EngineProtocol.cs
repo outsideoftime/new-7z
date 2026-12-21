@@ -14,6 +14,7 @@ internal sealed record EngineRequest
     public string Destination {get;init;}="";
     public ConflictPolicy Policy {get;init;}
     public bool CheckRecycleEligibility {get;init;}
+    public bool BrowseCompressedTar {get;init;}
     public ExtractionLimits Limits {get;init;}=ExtractionLimits.Default;
     public ulong ReadLimit {get;init;}
     public string[] Sources {get;init;}=[];
@@ -61,19 +62,26 @@ public static class EngineWorker
             var progress=new InlineEngineProgress(p=>{Send(new(){Kind="progress",Progress=p});acknowledgement.Wait(cancellation.Token);cancellation.Token.ThrowIfCancellationRequested();});
             var token=cancellation.Token;
             var result=new EngineMessage();
-            if((request.Action=="create"&&request.Format is "zst" or "lz4")||(request.Action is "list" or "read" or "test" or "extract"&&StreamArchive.Matches(request.Path)))
+            var tar=request.BrowseCompressedTar
+                ?await CompressedTar.OpenAsync(engine,request.Path,request.Id,request.Password,progress,token).ConfigureAwait(false)
+                :null;
+            var path=tar?.FilePath??request.Path;
+            if(tar==null&&((request.Action=="create"&&request.Format is "zst" or "lz4")||(request.Action is "list" or "read" or "test" or "extract"&&StreamArchive.Matches(path))))
             {
                 result=await Task.Run(()=>StreamArchive.Execute(request,progress,token),token).ConfigureAwait(false);Send(result);return;
             }
             switch(request.Action)
             {
-                case "list":result=result with{Entries=(await engine.ListAsync(request.Path,request.Password,token,request.MetadataMask).ConfigureAwait(false)).ToArray()};break;
-                case "read":result=result with{Bytes=await engine.ReadAsync(request.Path,request.Entries.Single(),request.Password,request.ReadLimit,token).ConfigureAwait(false)};break;
-                case "comment":result=result with{Comment=await engine.CommentAsync(request.Path,request.Password,token).ConfigureAwait(false)};break;
-                case "test":await engine.TestAsync(request.Path,request.Password,progress,token).ConfigureAwait(false);break;
+                case "list":result=result with{Entries=(await engine.ListAsync(path,request.Password,token,request.MetadataMask).ConfigureAwait(false)).ToArray()};break;
+                case "read":result=result with{Bytes=await engine.ReadAsync(path,request.Entries.Single(),request.Password,request.ReadLimit,token).ConfigureAwait(false)};break;
+                case "comment":result=result with{Comment=await engine.CommentAsync(path,request.Password,token).ConfigureAwait(false)};break;
+                case "test":await engine.TestAsync(path,request.Password,progress,token).ConfigureAwait(false);break;
                 case "create":await engine.CreateAsync(request.Path,request.Sources,request.Format,request.Level,request.Password,request.EncryptNames,request.Method,progress,token,request.VolumeSize).ConfigureAwait(false);break;
                 case "modify":await engine.ModifyAsync(request.Path,request.Indices,request.Additions,request.Password,progress,token).ConfigureAwait(false);break;
-                case "extract":result=result with{Extraction=await engine.ExtractAsync(request.Path,request.Entries,request.Destination,request.Policy,request.Password,progress,token,request.Limits,request.CheckRecycleEligibility).ConfigureAwait(false)};break;
+                case "extract":
+                    var checkRecycle=request.CheckRecycleEligibility&&(tar?.CanRecycleSource??true);
+                    result=result with{Extraction=await engine.ExtractAsync(path,request.Entries,request.Destination,request.Policy,request.Password,progress,token,request.Limits,checkRecycle,tar!=null?request.Path:null).ConfigureAwait(false)};
+                    break;
                 default:throw new ArgumentException("Unknown worker action.");
             }
             Send(result);

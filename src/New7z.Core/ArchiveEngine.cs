@@ -16,6 +16,10 @@ public sealed record SourceItem(string Path, string Name);
 // Only the worker initializes 7z.dll. A failed decoder never runs in the UI process.
 public sealed class ArchiveEngine
 {
+    private readonly bool browseCompressedTar;
+    public ArchiveEngine():this(false){}
+    public ArchiveEngine(bool browseCompressedTar)=>this.browseCompressedTar=browseCompressedTar;
+
     public async Task<IReadOnlyList<ArchiveEntry>> ListAsync(string path,string? password=null,CancellationToken cancellation=default,uint metadataMask=0)
         => (await RunAsync(new(){Action="list",Path=path,Password=password,MetadataMask=metadataMask},null,cancellation).ConfigureAwait(false)).Entries??[];
     public async Task<byte[]> ReadAsync(string path,ArchiveEntry entry,string? password=null,ulong limit=32UL*1024*1024,CancellationToken cancellation=default)
@@ -39,11 +43,14 @@ public sealed class ArchiveEngine
     public static IReadOnlyList<string> ResolveOutputs(string root,IReadOnlyList<ArchiveEntry> entries)=>NativeArchiveEngine.ResolveOutputs(root,entries);
     public static string DecodeText(byte[] bytes,string encoding="自动")=>NativeArchiveEngine.DecodeText(bytes,encoding);
 
-    internal static async Task<EngineMessage> RunAsync(EngineRequest request,IProgress<EngineProgress>? progress,CancellationToken cancellation)
+    private async Task<EngineMessage> RunAsync(EngineRequest request,IProgress<EngineProgress>? progress,CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
         if(request.Action is "list" or "read" or "comment" or "test" or "extract")
-            request=request with {Path=ArchiveFormats.NormalizeVolumePath(request.Path)};
+        {
+            var path=ArchiveFormats.NormalizeVolumePath(request.Path);
+            request=request with {Path=path,BrowseCompressedTar=browseCompressedTar&&ArchiveFormats.IsCompressedTarPath(path)};
+        }
         using var activity=ArchiveActivity.BeginTask();
         if((request.Action is "list" or "read" or "test" or "extract")&&request.Path.EndsWith(".001",StringComparison.OrdinalIgnoreCase))await Task.Run(()=>ArchiveVolumes.ValidateInput(request.Path),cancellation).ConfigureAwait(false);
         var host=Path.Combine(AppContext.BaseDirectory,"New7z.EngineHost.exe");
@@ -103,6 +110,7 @@ public sealed class ArchiveEngine
     private static void Cleanup(EngineRequest request)
     {
         var paths=new List<string>();
+        if(request.BrowseCompressedTar)paths.Add(CompressedTar.TemporaryPath(request.Id));
         if(request.Action is "create" or "modify")
         {
             var temp=Path.GetFullPath(request.Path)+"."+request.Id+".partial";paths.Add(temp);

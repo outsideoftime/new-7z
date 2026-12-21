@@ -24,7 +24,7 @@ namespace New7z.App;
 
 public sealed partial class MainWindow:Window
 {
-    private readonly ArchiveEngine engine=new();
+    private readonly ArchiveEngine engine=new(browseCompressedTar:true);
     private readonly UserSettings settings;
     private readonly SemaphoreSlim queue=new(1,1);
     private readonly ObservableCollection<ArchiveJob> jobs=[];

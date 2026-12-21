@@ -13,6 +13,7 @@
 #include <climits>
 #include <memory>
 #include <mutex>
+#include <sstream>
 #include <unordered_map>
 #include "../7zSdk/Source/CPP/Common/MyInitGuid.h"
 #include "../7zSdk/Source/CPP/7zip/Archive/IArchive.h"
@@ -202,7 +203,13 @@ class Output final:public IOutStream {
 public:
   std::vector<unsigned char> bytes;UInt64 limit,written=0;bool memory,discard;
   Output(const wchar_t* path,UInt64 cap,bool discardOutput=false):limit(cap),memory(!path&&!discardOutput),discard(discardOutput){if(path)file=CreateFileW(path,GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);}
-  ~Output(){if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);}
+  ~Output(){closeFile();}
+  HRESULT closeFile() noexcept {
+    if(file==INVALID_HANDLE_VALUE)return S_OK;
+    if(!CloseHandle(file))return HRESULT_FROM_WIN32(GetLastError());
+    file=INVALID_HANDLE_VALUE;
+    return S_OK;
+  }
   bool valid()const{return memory||discard||file!=INVALID_HANDLE_VALUE;}
   HRESULT setModifiedTime(UInt64 value){if(!value)return S_OK;FILETIME time{DWORD(value),DWORD(value>>32)};return SetFileTime(file,nullptr,nullptr,&time)?S_OK:HRESULT_FROM_WIN32(GetLastError());}
   REFS
@@ -223,9 +230,13 @@ public:
 };
 struct Archive {
   Ptr<IInArchive> archive;Ptr<IInStream> input;Status status;
+  static constexpr BYTE TarHandler=0xEE;
+  UInt32 formatIndex=0;
+  bool isTar=false;
+  std::wstring fileName;
   Archive(const wchar_t* pw,Progress cb,void* ctx):status(pw,cb,ctx){}
   ~Archive(){if(archive.p)archive->Close();}
-  HRESULT open(const wchar_t* path){
+  HRESULT open(const wchar_t* path,bool tarOnly=false){
     if(!createObject)return E_UNEXPECTED;
     std::wstring name=path;bool split=name.size()>4&&name.substr(name.size()-4)==L".001";
     if(split)input.p=new VolumeInput(path);else{auto stream=new Input(path);input.p=stream;if(!stream->valid())return HRESULT_FROM_WIN32(GetLastError());}
@@ -234,8 +245,81 @@ struct Archive {
     for(UInt32 i=0;i<count;i++){Variant v;getHandlerProp(i,NArchive::NHandlerPropID::kExtension,&v.v);bool match=false;if(v.v.vt==VT_BSTR){std::wstring exts=v.v.bstrVal;size_t start=0;while(start<exts.size()){auto end=exts.find(L' ',start);if(exts.substr(start,end==std::wstring::npos?end:end-start)==ext){match=true;break;}if(end==std::wstring::npos)break;start=end+1;}}if(match)order.insert(order.begin(),i);else order.push_back(i);}
     if(split){order.clear();ext=name.substr(0,name.size()-4);auto dot=ext.find_last_of(L'.');ext=dot==std::wstring::npos?L"":ext.substr(dot+1);std::transform(ext.begin(),ext.end(),ext.begin(),::towlower);for(UInt32 i=0;i<count;i++){Variant v;getHandlerProp(i,NArchive::NHandlerPropID::kExtension,&v.v);std::wstring exts=v.v.vt==VT_BSTR?v.v.bstrVal:L"";if(exts==L"001")continue;if((L" "+exts+L" ").find(L" "+ext+L" ")!=std::wstring::npos)order.insert(order.begin(),i);else order.push_back(i);}}
     Ptr<OpenCallback> callback;callback.p=new OpenCallback(status);
-    for(auto i:order){if(FAILED(status.report(0)))return E_ABORT;Variant v;if(FAILED(getHandlerProp(i,NArchive::NHandlerPropID::kClassID,&v.v))||v.v.vt!=VT_BSTR||SysStringByteLen(v.v.bstrVal)!=sizeof(GUID))continue;GUID id;memcpy(&id,v.v.bstrVal,sizeof(id));Ptr<IInArchive> candidate;if(FAILED(createObject(&id,&IID_IInArchive,reinterpret_cast<void**>(candidate.out()))))continue;input->Seek(0,FILE_BEGIN,nullptr);const UInt64 check=1<<23;result=candidate->Open(input.p,&check,callback.p);if(result==S_OK){archive.p=candidate.p;candidate.p=nullptr;return S_OK;}candidate->Close();if(status.passwordAsked)return PasswordRequired;}
+    const auto separator=name.find_last_of(L"\\/");
+    fileName=separator==std::wstring::npos?name:name.substr(separator+1);
+    if(split)fileName.resize(fileName.size()-4);
+    for(auto i:order){
+      if(FAILED(status.report(0)))return E_ABORT;
+      Variant v;
+      if(FAILED(getHandlerProp(i,NArchive::NHandlerPropID::kClassID,&v.v))||v.v.vt!=VT_BSTR||SysStringByteLen(v.v.bstrVal)!=sizeof(GUID))continue;
+      GUID id;memcpy(&id,v.v.bstrVal,sizeof(id));
+      const bool candidateIsTar=id.Data4[5]==TarHandler;
+      if(tarOnly&&!candidateIsTar)continue;
+      Ptr<IInArchive> candidate;
+      if(FAILED(createObject(&id,&IID_IInArchive,reinterpret_cast<void**>(candidate.out()))))continue;
+      input->Seek(0,FILE_BEGIN,nullptr);
+      const UInt64 check=1<<23;
+      result=candidate->Open(input.p,&check,callback.p);
+      if(result==S_OK){
+        archive.p=candidate.p;candidate.p=nullptr;formatIndex=i;isTar=candidateIsTar;
+        return S_OK;
+      }
+      candidate->Close();
+      if(status.passwordAsked)return PasswordRequired;
+    }
     errorText=L"Unsupported or damaged archive";return DataInvalid;
+  }
+  HRESULT itemPath(UInt32 index,std::wstring& path) const {
+    Variant name;
+    const HRESULT hr=archive->GetProperty(index,kpidPath,&name.v);
+    if(FAILED(hr))return hr;
+    if(name.v.vt==VT_BSTR&&name.v.bstrVal&&*name.v.bstrVal){
+      path=name.v.bstrVal;
+      if(isTar){
+        size_t start=0;
+        while(path.compare(start,2,L"./")==0||path.compare(start,2,L".\\")==0)start+=2;
+        path.erase(0,start);
+      }
+      return S_OK;
+    }
+
+    Variant directory;
+    archive->GetProperty(index,kpidIsDir,&directory.v);
+    if(directory.v.vt==VT_BOOL&&directory.v.boolVal==VARIANT_TRUE){
+      path=name.v.vt==VT_BSTR?L"":L"content";
+      return S_OK;
+    }
+
+    // Match 7-Zip's default naming for entries without a stored path.
+    // Handler extension pairs include tgz -> .tar, tbz2 -> .tar and txz -> .tar.
+    const auto dot=fileName.find_last_of(L'.');
+    const auto extension=dot==std::wstring::npos?L"":fileName.substr(dot+1);
+    Variant extensions,addedExtensions;
+    getHandlerProp(formatIndex,NArchive::NHandlerPropID::kExtension,&extensions.v);
+    getHandlerProp(formatIndex,NArchive::NHandlerPropID::kAddExtension,&addedExtensions.v);
+    std::wistringstream exts(extensions.v.vt==VT_BSTR&&extensions.v.bstrVal?extensions.v.bstrVal:L"");
+    std::wistringstream additions(addedExtensions.v.vt==VT_BSTR&&addedExtensions.v.bstrVal?addedExtensions.v.bstrVal:L"");
+    std::wstring firstAddition,addition,formatExtension;
+    bool first=true;
+    while(exts>>formatExtension){
+      addition.clear();
+      additions>>addition;
+      if(addition==L"*")addition.clear();
+      if(first){firstAddition=addition;first=false;}
+      if(_wcsicmp(formatExtension.c_str(),extension.c_str())==0)break;
+    }
+    if(!exts)addition=firstAddition;
+    if(dot!=std::wstring::npos&&dot>0)path=fileName.substr(0,dot)+addition;
+    else path=fileName+(addition.empty()?L"~":addition);
+    const auto last=path.find_last_not_of(L" \t\r\n");
+    path.resize(last==std::wstring::npos?0:last+1);
+
+    Variant itemExtension;
+    if(SUCCEEDED(archive->GetProperty(index,kpidExtension,&itemExtension.v))&&
+        itemExtension.v.vt==VT_BSTR&&itemExtension.v.bstrVal&&*itemExtension.v.bstrVal)
+      path+=std::wstring(L".")+itemExtension.v.bstrVal;
+    if(path.empty())path=L"content";
+    return S_OK;
   }
 };
 std::wstring quote(const wchar_t* s){std::wstring out=L"\"";for(;*s;s++){switch(*s){case L'"':out+=L"\\\"";break;case L'\\':out+=L"\\\\";break;case L'\n':out+=L"\\n";break;case L'\r':out+=L"\\r";break;case L'\t':out+=L"\\t";break;default:if(*s<32){wchar_t b[8];swprintf_s(b,L"\\u%04x",unsigned(*s));out+=b;}else out+=*s;}}return out+L"\"";}
@@ -279,23 +363,32 @@ public:
 struct BatchItem{std::wstring path;UInt64 limit,modifiedTime;};
 class BatchExtractCallback final:public IArchiveExtractCallback,public ICryptoGetTextPassword {
   Status& status;const std::unordered_map<UInt32,BatchItem>& items;ExtractItem itemCallback;void* context;
+  UInt64 remaining;
   Output* output=nullptr;UInt32 current=0;UInt64 modifiedTime=0;bool extracting=false;
-  void close(){if(output){output->Release();output=nullptr;}}
+  HRESULT closeOutput() noexcept {
+    if(!output)return S_OK;
+    const HRESULT hr=output->closeFile();
+    output->Release();
+    output=nullptr;
+    return hr;
+  }
 public:
   HRESULT result=S_OK;
-  BatchExtractCallback(Status& s,const std::unordered_map<UInt32,BatchItem>& i,ExtractItem cb,void* ctx):status(s),items(i),itemCallback(cb),context(ctx){}
-  ~BatchExtractCallback(){close();}
+  BatchExtractCallback(Status& s,const std::unordered_map<UInt32,BatchItem>& i,ExtractItem cb,void* ctx,UInt64 maxTotal):status(s),items(i),itemCallback(cb),context(ctx),remaining(maxTotal){}
+  ~BatchExtractCallback(){closeOutput();}
   REFS
   METHOD(QueryInterface,(REFIID iid,void** out)){*out=nullptr;if(iid==IID_IUnknown||iid==IID_IArchiveExtractCallback||iid==IID_IProgress)*out=static_cast<IArchiveExtractCallback*>(this);else if(iid==IID_ICryptoGetTextPassword)*out=static_cast<ICryptoGetTextPassword*>(this);if(!*out)return E_NOINTERFACE;AddRef();return S_OK;}
   METHOD(SetTotal,(UInt64 value)){status.total=value;return status.report(0);}
   METHOD(SetCompleted,(const UInt64* value)){return status.report(value?*value:0);}
   METHOD(GetStream,(UInt32 index,ISequentialOutStream** stream,Int32 mode)){
-    close();extracting=false;*stream=nullptr;
+    const HRESULT closeResult=closeOutput();
+    extracting=false;*stream=nullptr;
+    if(FAILED(closeResult))return closeResult;
     if(mode!=NArchive::NExtract::NAskMode::kExtract)return S_OK;
     auto found=items.find(index);if(found==items.end())return E_INVALIDARG;
     HRESULT hr=status.report(0);if(FAILED(hr))return hr;
     hr=itemCallback(index,0,context);if(hr==S_FALSE)return S_OK;if(FAILED(hr))return hr;
-    output=new(std::nothrow) Output(found->second.path.c_str(),found->second.limit);if(!output)return E_OUTOFMEMORY;
+    output=new(std::nothrow) Output(found->second.path.c_str(),std::min(found->second.limit,remaining));if(!output)return E_OUTOFMEMORY;
     if(!output->valid())return HRESULT_FROM_WIN32(GetLastError());
     current=index;modifiedTime=found->second.modifiedTime;extracting=true;output->AddRef();*stream=output;return S_OK;
   }
@@ -303,10 +396,17 @@ public:
   METHOD(SetOperationResult,(Int32 value)){
     // Set timestamps through the already-open handle, avoiding another file open
     // (and filesystem/security-filter work) for every extracted item.
-    HRESULT timeResult=S_OK;if(value==NArchive::NExtract::NOperationResult::kOK&&extracting&&output)timeResult=output->setModifiedTime(modifiedTime);
-    close();
+    HRESULT timeResult=S_OK;
+    if(value==NArchive::NExtract::NOperationResult::kOK&&extracting&&output){
+      remaining-=output->written;
+      timeResult=output->setModifiedTime(modifiedTime);
+    }
+    // A decoder can retain its stream reference until SetOperationResult returns.
+    // Close the file before the commit callback reopens or moves it.
+    const HRESULT closeResult=closeOutput();
     if(value!=NArchive::NExtract::NOperationResult::kOK)return result=(value==NArchive::NExtract::NOperationResult::kWrongPassword||status.passwordAsked)?PasswordRequired:DataInvalid;
     if(FAILED(timeResult))return result=timeResult;
+    if(FAILED(closeResult))return result=closeResult;
     if(extracting){extracting=false;HRESULT hr=itemCallback(current,1,context);if(FAILED(hr))result=hr;return hr;}
     return S_OK;
   }
@@ -611,6 +711,13 @@ API int __cdecl NzComment(const wchar_t* path,const wchar_t* password,wchar_t** 
   }catch(...){return E_OUTOFMEMORY;}
 }
 constexpr UInt32 MetadataCreated=8,MetadataAccessed=16,MetadataAttributes=32,MetadataComment=128,MetadataCrc=256,MetadataMethod=512,MetadataCharacteristics=1024,MetadataHostOS=2048,MetadataVersion=4096,MetadataVolume=8192,MetadataOffset=16384,MetadataFolders=32768,MetadataFiles=65536;
+API int __cdecl NzIsTar(const wchar_t* path,Progress progress,void* ctx){
+  try{
+    Archive archive(nullptr,progress,ctx);
+    const HRESULT hr=archive.open(path,true);
+    return hr==DataInvalid?S_FALSE:hr;
+  }catch(...){return E_OUTOFMEMORY;}
+}
 API int __cdecl NzList(const wchar_t* path,const wchar_t* password,UInt32 metadataMask,wchar_t** json,Progress progress,void* ctx){
   *json=nullptr;
   try{
@@ -619,9 +726,11 @@ API int __cdecl NzList(const wchar_t* path,const wchar_t* password,UInt32 metada
     std::wstring text=L"[";
     for(UInt32 i=0;i<count;i++){
       if(FAILED(a.status.report(i)))return E_ABORT;
-      Variant name,size,packed,dir,encrypted,modified,created,accessed,link,hard,attrs,comment,crc,method,characteristics,host,version,volume,offset,folders,files;
-      a.archive->GetProperty(i,kpidPath,&name.v);a.archive->GetProperty(i,kpidSize,&size.v);a.archive->GetProperty(i,kpidPackSize,&packed.v);
+      std::wstring name;if(FAILED(hr=a.itemPath(i,name)))return hr;
+      Variant size,packed,dir,encrypted,modified,created,accessed,attrs,comment,crc,method,characteristics,host,version,volume,offset,folders,files;
+      a.archive->GetProperty(i,kpidSize,&size.v);a.archive->GetProperty(i,kpidPackSize,&packed.v);
       a.archive->GetProperty(i,kpidIsDir,&dir.v);a.archive->GetProperty(i,kpidEncrypted,&encrypted.v);a.archive->GetProperty(i,kpidMTime,&modified.v);
+      if(a.isTar&&propBool(dir.v)&&(name.empty()||name==L"."))continue;
       if(metadataMask&MetadataCreated)a.archive->GetProperty(i,kpidCTime,&created.v);
       if(metadataMask&MetadataAccessed)a.archive->GetProperty(i,kpidATime,&accessed.v);
       if(metadataMask&MetadataAttributes)a.archive->GetProperty(i,kpidAttrib,&attrs.v);
@@ -635,9 +744,9 @@ API int __cdecl NzList(const wchar_t* path,const wchar_t* password,UInt32 metada
       if(metadataMask&MetadataOffset)a.archive->GetProperty(i,kpidOffset,&offset.v);
       if(metadataMask&MetadataFolders)a.archive->GetProperty(i,kpidNumSubDirs,&folders.v);
       if(metadataMask&MetadataFiles)a.archive->GetProperty(i,kpidNumSubFiles,&files.v);
-      if(i)text+=L",";
+      if(text.size()>1)text+=L",";
       auto ft=[](const PROPVARIANT& v)->UInt64{return v.vt==VT_FILETIME?(UInt64(v.filetime.dwHighDateTime)<<32)|v.filetime.dwLowDateTime:0;};
-      text+=L"{\"Index\":"+std::to_wstring(i)+L",\"Path\":"+quote(name.v.vt==VT_BSTR?name.v.bstrVal:L"content")+
+      text+=L"{\"Index\":"+std::to_wstring(i)+L",\"Path\":"+quote(name)+
         L",\"Size\":"+std::to_wstring(number(size.v))+L",\"PackedSize\":"+(packed.v.vt==VT_EMPTY?L"null":std::to_wstring(number(packed.v)))+
         L",\"IsDirectory\":"+(propBool(dir.v)?L"true":L"false")+L",\"Encrypted\":"+(propBool(encrypted.v)?L"true":L"false")+
         L",\"IsLink\":"+(archiveLink(a.archive.p,i)?L"true":L"false")+L",\"FileTime\":"+std::to_wstring(ft(modified.v))+
@@ -651,10 +760,10 @@ API int __cdecl NzList(const wchar_t* path,const wchar_t* password,UInt32 metada
     memcpy(*json,text.c_str(),n);return S_OK;
   }catch(...){return E_OUTOFMEMORY;}
 }
-static bool matchesArchiveName(IInArchive* archive,UInt32 index,const wchar_t* expected){
+static bool matchesArchiveName(const Archive& archive,UInt32 index,const wchar_t* expected){
   if(!expected)return true;
-  Variant value;if(FAILED(archive->GetProperty(index,kpidPath,&value.v)))return false;
-  std::wstring actual=value.v.vt==VT_BSTR?value.v.bstrVal:L"content",wanted=expected;
+  std::wstring actual,wanted=expected;
+  if(FAILED(archive.itemPath(index,actual)))return false;
   std::replace(actual.begin(),actual.end(),L'\\',L'/');std::replace(wanted.begin(),wanted.end(),L'\\',L'/');
   while(!actual.empty()&&actual.back()==L'/')actual.pop_back();
   while(!wanted.empty()&&wanted.back()==L'/')wanted.pop_back();
@@ -663,7 +772,7 @@ static bool matchesArchiveName(IInArchive* archive,UInt32 index,const wchar_t* e
 static int testEntry(const wchar_t* path,const wchar_t* password,UInt32 index,Progress progress,void* ctx,const wchar_t* expected){
   try{
     Archive a(password,progress,ctx);HRESULT hr=a.open(path);if(FAILED(hr))return hr;
-    if(!matchesArchiveName(a.archive.p,index,expected))return HRESULT(0x80040205);
+    if(!matchesArchiveName(a,index,expected))return HRESULT(0x80040205);
     if(archiveLink(a.archive.p,index))return E_INVALIDARG;
     Ptr<Output> stream;stream.p=new Output(nullptr,UINT64_MAX,true);
     Ptr<ExtractCallback> callback;callback.p=new ExtractCallback(a.status,stream.p);
@@ -672,8 +781,8 @@ static int testEntry(const wchar_t* path,const wchar_t* password,UInt32 index,Pr
     return callback->result;
   }catch(...){return E_OUTOFMEMORY;}
 }
-static int extractOne(const wchar_t* path,const wchar_t* password,UInt32 index,const wchar_t* output,UInt64 limit,unsigned char** data,UInt64* size,Progress progress,void* ctx,const wchar_t* expected){if(data)*data=nullptr;if(size)*size=0;try{Archive a(password,progress,ctx);HRESULT hr=a.open(path);if(FAILED(hr))return hr;if(!matchesArchiveName(a.archive.p,index,expected))return HRESULT(0x80040205);if(archiveLink(a.archive.p,index))return E_INVALIDARG;Variant property;a.archive->GetProperty(index,kpidSize,&property.v);if(number(property.v)>limit)return SizeLimit;Ptr<Output> stream;stream.p=new Output(output,limit);if(!stream->valid())return HRESULT_FROM_WIN32(GetLastError());Ptr<ExtractCallback> callback;callback.p=new ExtractCallback(a.status,stream.p);hr=a.archive->Extract(&index,1,0,callback.p);if(FAILED(hr))return a.status.passwordAsked&&hr!=E_ABORT?PasswordRequired:hr;if(FAILED(callback->result))return callback->result;if(!output&&data&&size){*size=stream->bytes.size();*data=static_cast<unsigned char*>(CoTaskMemAlloc(size_t(*size?*size:1)));if(!*data)return E_OUTOFMEMORY;if(*size)memcpy(*data,stream->bytes.data(),size_t(*size));}return S_OK;}catch(...){return E_OUTOFMEMORY;}}
-static int extractBatch(const wchar_t* path,const wchar_t* password,const UInt32* indices,const wchar_t* const* outputs,const UInt64* limits,UInt32 count,ExtractItem itemCallback,Progress progress,void* ctx,const wchar_t* const* expected,bool checkRecycleEligibility){
+static int extractOne(const wchar_t* path,const wchar_t* password,UInt32 index,const wchar_t* output,UInt64 limit,unsigned char** data,UInt64* size,Progress progress,void* ctx,const wchar_t* expected){if(data)*data=nullptr;if(size)*size=0;try{Archive a(password,progress,ctx);HRESULT hr=a.open(path);if(FAILED(hr))return hr;if(!matchesArchiveName(a,index,expected))return HRESULT(0x80040205);if(archiveLink(a.archive.p,index))return E_INVALIDARG;Variant property;a.archive->GetProperty(index,kpidSize,&property.v);if(number(property.v)>limit)return SizeLimit;Ptr<Output> stream;stream.p=new Output(output,limit);if(!stream->valid())return HRESULT_FROM_WIN32(GetLastError());Ptr<ExtractCallback> callback;callback.p=new ExtractCallback(a.status,stream.p);hr=a.archive->Extract(&index,1,0,callback.p);if(FAILED(hr))return a.status.passwordAsked&&hr!=E_ABORT?PasswordRequired:hr;if(FAILED(callback->result))return callback->result;if(!output&&data&&size){*size=stream->bytes.size();*data=static_cast<unsigned char*>(CoTaskMemAlloc(size_t(*size?*size:1)));if(!*data)return E_OUTOFMEMORY;if(*size)memcpy(*data,stream->bytes.data(),size_t(*size));}return S_OK;}catch(...){return E_OUTOFMEMORY;}}
+static int extractBatch(const wchar_t* path,const wchar_t* password,const UInt32* indices,const wchar_t* const* outputs,const UInt64* limits,UInt32 count,ExtractItem itemCallback,Progress progress,void* ctx,const wchar_t* const* expected,bool checkRecycleEligibility,UInt64 maxTotal){
   try{
     if(!count&&!checkRecycleEligibility)return S_OK;
     if((count&&(!indices||!outputs||!limits))||!itemCallback||count>1000000)return E_INVALIDARG;
@@ -684,15 +793,17 @@ static int extractBatch(const wchar_t* path,const wchar_t* password,const UInt32
     for(UInt32 i=0;i<count;i++){
       if(FAILED(a.status.report(0)))return E_ABORT;
       if(indices[i]>=itemCount||!outputs[i]||!*outputs[i])return E_INVALIDARG;
-      if(expected&&!matchesArchiveName(a.archive.p,indices[i],expected[i]))return HRESULT(0x80040205);
+      if(expected&&!matchesArchiveName(a,indices[i],expected[i]))return HRESULT(0x80040205);
       Variant size,dir,link,hard,attrs,time;
       if(FAILED(hr=a.archive->GetProperty(indices[i],kpidSize,&size.v)))return hr;
       a.archive->GetProperty(indices[i],kpidIsDir,&dir.v);a.archive->GetProperty(indices[i],kpidSymLink,&link.v);a.archive->GetProperty(indices[i],kpidHardLink,&hard.v);a.archive->GetProperty(indices[i],kpidAttrib,&attrs.v);
       a.archive->GetProperty(indices[i],kpidMTime,&time.v);
       if(propBool(dir.v)||archiveLink(a.archive.p,indices[i]))return E_INVALIDARG;
       if(number(size.v)>limits[i])return SizeLimit;
+      // Some stream handlers cannot supply kpidSize until extraction.
+      const UInt64 limit=(size.v.vt==VT_EMPTY)?limits[i]:std::min(limits[i],std::max<UInt64>(number(size.v),1));
       UInt64 modifiedTime=time.v.vt==VT_FILETIME?(UInt64(time.v.filetime.dwHighDateTime)<<32)|time.v.filetime.dwLowDateTime:0;
-      if(!items.emplace(indices[i],BatchItem{outputs[i],limits[i],modifiedTime}).second)return E_INVALIDARG;
+      if(!items.emplace(indices[i],BatchItem{outputs[i],limit,modifiedTime}).second)return E_INVALIDARG;
     }
     UInt32 recyclableItemCount=UInt32(-1);
     if(checkRecycleEligibility){
@@ -711,7 +822,7 @@ static int extractBatch(const wchar_t* path,const wchar_t* password,const UInt32
     // The SDK requires ascending indices. One Extract call preserves solid decoder
     // state and avoids reopening/parsing the archive for every output file.
     std::sort(sorted.begin(),sorted.end());
-    Ptr<BatchExtractCallback> callback;callback.p=new BatchExtractCallback(a.status,items,itemCallback,ctx);
+    Ptr<BatchExtractCallback> callback;callback.p=new BatchExtractCallback(a.status,items,itemCallback,ctx,maxTotal);
     hr=a.archive->Extract(sorted.data(),count,0,callback.p);
     if(FAILED(hr))return a.status.passwordAsked&&hr!=E_ABORT?PasswordRequired:hr;
     return callback->result;
@@ -720,9 +831,9 @@ static int extractBatch(const wchar_t* path,const wchar_t* password,const UInt32
 API int __cdecl NzExtract(const wchar_t* path,const wchar_t* password,UInt32 index,const wchar_t* output,UInt64 limit,unsigned char** data,UInt64* size,Progress progress,void* ctx){return extractOne(path,password,index,output,limit,data,size,progress,ctx,nullptr);}
 API int __cdecl NzExtractChecked(const wchar_t* path,const wchar_t* password,UInt32 index,const wchar_t* output,UInt64 limit,unsigned char** data,UInt64* size,Progress progress,void* ctx,const wchar_t* expected){return extractOne(path,password,index,output,limit,data,size,progress,ctx,expected);}
 API int __cdecl NzTestEntry(const wchar_t* path,const wchar_t* password,UInt32 index,Progress progress,void* ctx,const wchar_t* expected){return testEntry(path,password,index,progress,ctx,expected);}
-API int __cdecl NzExtractBatch(const wchar_t* path,const wchar_t* password,const UInt32* indices,const wchar_t* const* outputs,const UInt64* limits,UInt32 count,ExtractItem itemCallback,Progress progress,void* ctx){return extractBatch(path,password,indices,outputs,limits,count,itemCallback,progress,ctx,nullptr,false);}
-API int __cdecl NzExtractBatchChecked(const wchar_t* path,const wchar_t* password,const UInt32* indices,const wchar_t* const* outputs,const UInt64* limits,UInt32 count,ExtractItem itemCallback,Progress progress,void* ctx,const wchar_t* const* expected){if(count&&!expected)return E_INVALIDARG;return extractBatch(path,password,indices,outputs,limits,count,itemCallback,progress,ctx,expected,false);}
-API int __cdecl NzExtractBatchForRecycle(const wchar_t* path,const wchar_t* password,const UInt32* indices,const wchar_t* const* outputs,const UInt64* limits,UInt32 count,ExtractItem itemCallback,Progress progress,void* ctx,const wchar_t* const* expected){if(count&&!expected)return E_INVALIDARG;return extractBatch(path,password,indices,outputs,limits,count,itemCallback,progress,ctx,expected,true);}
+API int __cdecl NzExtractBatch(const wchar_t* path,const wchar_t* password,const UInt32* indices,const wchar_t* const* outputs,const UInt64* limits,UInt32 count,ExtractItem itemCallback,Progress progress,void* ctx){return extractBatch(path,password,indices,outputs,limits,count,itemCallback,progress,ctx,nullptr,false,UINT64_MAX);}
+API int __cdecl NzExtractBatchChecked(const wchar_t* path,const wchar_t* password,const UInt32* indices,const wchar_t* const* outputs,const UInt64* limits,UInt32 count,ExtractItem itemCallback,Progress progress,void* ctx,const wchar_t* const* expected,UInt64 maxTotal){if(count&&!expected)return E_INVALIDARG;return extractBatch(path,password,indices,outputs,limits,count,itemCallback,progress,ctx,expected,false,maxTotal);}
+API int __cdecl NzExtractBatchForRecycle(const wchar_t* path,const wchar_t* password,const UInt32* indices,const wchar_t* const* outputs,const UInt64* limits,UInt32 count,ExtractItem itemCallback,Progress progress,void* ctx,const wchar_t* const* expected,UInt64 maxTotal){if(count&&!expected)return E_INVALIDARG;return extractBatch(path,password,indices,outputs,limits,count,itemCallback,progress,ctx,expected,true,maxTotal);}
 API int __cdecl NzTest(const wchar_t* path,const wchar_t* password,Progress progress,void* ctx){try{Archive a(password,progress,ctx);HRESULT hr=a.open(path);if(FAILED(hr))return hr;Ptr<ExtractCallback> callback;callback.p=new ExtractCallback(a.status,nullptr);hr=a.archive->Extract(nullptr,UInt32(-1),1,callback.p);return FAILED(hr)?hr:callback->result;}catch(...){return E_FAIL;}}
 API int __cdecl NzCreate(const wchar_t* path,int format,int level,const wchar_t* method,const wchar_t* password,int encryptNames,const wchar_t* const* paths,const wchar_t* const* names,UInt32 count,Progress progress,void* ctx,UInt64 volumeSize){try{if(!createObject)return E_UNEXPECTED;if(volumeSize&&volumeSize<(1<<20))return E_INVALIDARG;if(format<0||format>2)return E_INVALIDARG;const BYTE handler=format==1?1:format==2?0xEE:7;GUID cls={0x23170F69,0x40C1,0x278A,{0x10,0,0,1,0x10,handler,0,0}};Ptr<IOutArchive> archive;HRESULT hr=createObject(&cls,&IID_IOutArchive,reinterpret_cast<void**>(archive.out()));if(FAILED(hr))return hr;Ptr<ISetProperties> props;if(SUCCEEDED(archive->QueryInterface(IID_ISetProperties,reinterpret_cast<void**>(props.out())))){const wchar_t* keys[4];PROPVARIANT values[4]{};UInt32 n=0;keys[n]=L"x";values[n].vt=VT_UI4;values[n].ulVal=level;n++;if(format==1&&volumeSize){keys[n]=L"cu";values[n].vt=VT_BOOL;values[n].boolVal=VARIANT_TRUE;n++;}if(format!=2&&method&&*method){keys[n]=format==1?L"m":L"0";if(format==1&&_wcsicmp(method,L"Copy")==0){values[n].vt=VT_UI4;values[n].ulVal=0;}else{values[n].vt=VT_BSTR;values[n].bstrVal=SysAllocString(method);}n++;}if(password&&*password){if(format==1){keys[n]=L"em";values[n].vt=VT_BSTR;values[n].bstrVal=SysAllocString(L"AES256");n++;}else if(format==0){keys[n]=L"he";values[n].vt=VT_BOOL;values[n].boolVal=encryptNames?VARIANT_TRUE:VARIANT_FALSE;n++;}}hr=props->SetProperties(keys,values,n);for(UInt32 i=0;i<n;i++)PropVariantClear(&values[i]);if(FAILED(hr))return hr;}Status status(password,progress,ctx);Ptr<IOutStream> output;if(volumeSize)output.p=new VolumeOutput(path,volumeSize);else{auto stream=new Output(path,UINT64_MAX);output.p=stream;if(!stream->valid())return HRESULT_FROM_WIN32(GetLastError());}Ptr<UpdateCallback> callback;callback.p=new UpdateCallback(status,paths,names);hr=archive->UpdateItems(output.p,count,callback.p);return FAILED(hr)?hr:callback->result;}catch(...){return E_FAIL;}}
 API int __cdecl NzUpdate(const wchar_t* path,const wchar_t* output,const wchar_t* password,int zip,const UInt32* removeIndices,UInt32 removeCount,const wchar_t* const* addPaths,const wchar_t* const* addNames,UInt32 addCount,Progress progress,void* ctx){

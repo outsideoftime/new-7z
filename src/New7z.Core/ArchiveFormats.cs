@@ -19,6 +19,14 @@ public static class ArchiveFormats
         return FileExtensions.Contains(extension,StringComparer.OrdinalIgnoreCase)||TryGetVolumeFormat(path,out _);
     }
 
+    internal static bool IsCompressedTarPath(string path)
+    {
+        var extension=Path.GetExtension(path).ToLowerInvariant();
+        return extension is ".tgz" or ".tbz" or ".tbz2" or ".txz" or ".tzst" ||
+            (extension is ".gz" or ".gzip" or ".bz2" or ".bzip2" or ".xz" or ".z" or ".lzma" or ".lzma86" or ".zst" or ".zstd" or ".lz4")
+            && path[..^extension.Length].EndsWith(".tar",StringComparison.OrdinalIgnoreCase);
+    }
+
     public static string IconFormatForPath(string path)
     {
         if(TryGetVolumeFormat(path,out var format))return format.TrimStart('.');

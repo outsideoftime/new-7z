@@ -72,6 +72,30 @@ internal sealed class NativeArchiveEngine
         var callback=Callback(cancellation,progress);Check(NativeMethods.NzTest(path,password,callback,IntPtr.Zero),cancellation);GC.KeepAlive(callback);
     },cancellation);
 
+    internal Task<bool> ExtractPayloadAsync(string source,ArchiveEntry entry,string output,string? password,ulong limit,IProgress<EngineProgress> progress,CancellationToken cancellation)=>Task.Run(()=>
+    {
+        var canRecycle=false;
+        NativeMethods.ExtractItemCallback item=(index,stage,_)=>
+        {
+            if(stage==2)canRecycle=index==1;
+            return cancellation.IsCancellationRequested?unchecked((int)0x80004004):0;
+        };
+        var callback=Callback(cancellation,progress);
+        var code=NativeMethods.NzExtractBatchForRecycle(source,password,[entry.Index],[output],[limit],1,item,callback,IntPtr.Zero,[entry.NormalizedPath],limit);
+        GC.KeepAlive(item);GC.KeepAlive(callback);
+        Check(code,cancellation);
+        return canRecycle;
+    },cancellation);
+
+    internal Task<bool> IsTarAsync(string path,CancellationToken cancellation)=>Task.Run(()=>
+    {
+        var callback=Callback(cancellation,null);
+        var code=NativeMethods.NzIsTar(path,callback,IntPtr.Zero);
+        GC.KeepAlive(callback);
+        Check(code,cancellation);
+        return code==0;
+    },cancellation);
+
     public static string GetDragDiagnostics()
     {
         NativeMethods.NzGetDragDiagnostics(out var pointer);
@@ -206,14 +230,17 @@ internal sealed class NativeArchiveEngine
         finally{if(File.Exists(temp))File.Delete(temp);}
     },cancellation);
 
-    public Task<ExtractionResult> ExtractAsync(string archive,IReadOnlyList<ArchiveEntry> entries,string destination,ConflictPolicy policy=ConflictPolicy.Rename,string? password=null,IProgress<EngineProgress>? progress=null,CancellationToken cancellation=default,ExtractionLimits? limits=null,bool checkRecycleEligibility=false) => Task.Run(()=>
+    public Task<ExtractionResult> ExtractAsync(string archive,IReadOnlyList<ArchiveEntry> entries,string destination,ConflictPolicy policy=ConflictPolicy.Rename,string? password=null,IProgress<EngineProgress>? progress=null,CancellationToken cancellation=default,ExtractionLimits? limits=null,bool checkRecycleEligibility=false,string? outerArchive=null) => Task.Run(()=>
     {
         cancellation.ThrowIfCancellationRequested();
         archive=System.IO.Path.GetFullPath(archive);
-        (limits??ExtractionLimits.Default).Validate(entries);
-        var zone=MarkOfTheWeb.Read(archive);
+        var extractionLimits=limits??ExtractionLimits.Default;
+        extractionLimits.Validate(entries);
+        var source=outerArchive==null?archive:System.IO.Path.GetFullPath(outerArchive);
+        var zone=MarkOfTheWeb.Read(source);
         var root=System.IO.Path.GetFullPath(destination);
-        var archiveParts=(archive.EndsWith(".001",StringComparison.OrdinalIgnoreCase)?ArchiveVolumes.Parts(archive[..^4]):[archive]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var archiveParts=(source.EndsWith(".001",StringComparison.OrdinalIgnoreCase)?ArchiveVolumes.Parts(source[..^4]):[source]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        archiveParts.Add(archive);
         // Preflight every path before creating any output, including entries hidden by directory structure.
         var plans=new List<ExtractionItem>(entries.Count);
         foreach(var entry in entries)
@@ -280,9 +307,10 @@ internal sealed class NativeArchiveEngine
                 else
                 {
                     EnsureNoReparse(currentTarget);
+                    var written=entry.Size==0?(ulong)new FileInfo(item.Temp).Length:entry.Size;
                     MarkOfTheWeb.Apply(item.Temp,zone);
                     File.Move(item.Temp,currentTarget,policy==ConflictPolicy.Replace);activeTemp=null;completed++;
-                    availableSpace-=entry.Size;
+                    availableSpace-=Math.Min(written,availableSpace);
                     ReportProgress();
                 }
                 return 0;
@@ -298,8 +326,8 @@ internal sealed class NativeArchiveEngine
         {
             NativeMethods.CheckedBatchExtractor extract=checkRecycleEligibility?NativeMethods.NzExtractBatchForRecycle:NativeMethods.NzExtractBatchChecked;
             var code=extract(archive,password,files.Select(p=>p.Entry.Index).ToArray(),files.Select(p=>p.Temp).ToArray(),
-                files.Select(p=>Math.Max(p.Entry.Size,1)).ToArray(),(uint)files.Length,itemCallback,callback,IntPtr.Zero,
-                files.Select(p=>p.Entry.NormalizedPath).ToArray());
+                files.Select(p=>p.Entry.Size==0?extractionLimits.MaxFileBytes:p.Entry.Size).ToArray(),(uint)files.Length,itemCallback,callback,IntPtr.Zero,
+                files.Select(p=>p.Entry.NormalizedPath).ToArray(),extractionLimits.MaxTotalBytes);
             callbackError?.Throw();Check(code,cancellation);cancellation.ThrowIfCancellationRequested();
             ReportProgress(true);
             return new ExtractionResult(completed,skipped)

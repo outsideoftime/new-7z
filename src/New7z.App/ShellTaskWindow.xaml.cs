@@ -17,7 +17,7 @@ public sealed partial class ShellTaskWindow:Window
 {
     private readonly ShellRequest? request;
     private readonly string? startupError;
-    private readonly ArchiveEngine engine=new();
+    private readonly ArchiveEngine engine=new(browseCompressedTar:true);
     private CancellationTokenSource cancellation=new();
     private bool loaded,running,closingDialog,closeWhenDone,windowClosed,recycling;
     private bool recycleSourceArchives;

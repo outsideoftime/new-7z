@@ -16,10 +16,9 @@ namespace New7z.App;
 public sealed partial class ShellTaskWindow:Window
 {
     private readonly ShellRequest? request;
-    private readonly string? startupError;
     private readonly ArchiveEngine engine=new(browseCompressedTar:true);
     private CancellationTokenSource cancellation=new();
-    private bool loaded,running,closingDialog,closeWhenDone,windowClosed,recycling;
+    private bool running,closingDialog,closeWhenDone,windowClosed,recycling;
     private bool recycleSourceArchives;
     private int batchIndex;
     private readonly string taskId=Guid.NewGuid().ToString("N");
@@ -37,7 +36,7 @@ public sealed partial class ShellTaskWindow:Window
 
     internal ShellTaskWindow(ShellRequest? shellRequest,string? error=null)
     {
-        InitializeComponent();request=shellRequest;startupError=error;
+        InitializeComponent();request=shellRequest;
         Heading.Text=T("准备任务","Preparing Task");StatusText.Text=T("正在准备…","Preparing…");
         AutomationProperties.SetName(Progress,T("任务进度","Task progress"));
         RetryButton.Content=T("重试","Retry");FolderButton.Content=T("打开文件夹","Open Folder");
@@ -51,8 +50,11 @@ public sealed partial class ShellTaskWindow:Window
         }
         WindowAppearance.ApplyIconsOnLoad(this,Root);WindowAppearance.ApplyTheme(Root);
         BrandImage.Source=new BitmapImage(new Uri(System.IO.Path.Combine(AppContext.BaseDirectory,"Assets","logo.png")));
-        Root.Loaded+=Loaded;AppWindow.Closing+=Closing;
+        AppWindow.Closing+=Closing;
         Closed+=(_,_)=>{windowClosed=true;cancellation.Dispose();};
+        // Prepare the final initial bounds before the caller activates the window.
+        InitializeTask(error);
+        ResizeToContent();
     }
     // The content header moves the window; there is no native caption or caption buttons.
     private bool dragging;
@@ -62,6 +64,8 @@ public sealed partial class ShellTaskWindow:Window
     [DllImport("user32.dll")]
     [return:MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetCursorPos(out NativePoint point);
+    [DllImport("user32.dll",ExactSpelling=true)]
+    private static extern uint GetDpiForWindow(nint hwnd);
     private void DragHeader_PointerPressed(object sender,Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args)
     {
         if(activeDialog!=null)return;
@@ -88,31 +92,33 @@ public sealed partial class ShellTaskWindow:Window
         if(args.Key!=Windows.System.VirtualKey.Escape||activeDialog!=null)return;
         args.Handled=true;await CancelAsync(false);
     }
-    private void Resize(bool configure)
-    {
-        ResizeToHeight(configure?560:380);
-    }
-    private void ResizeToContent()
+    private void ResizeToContent()=>ResizeToHeight(null);
+
+    private void ResizeToHeight(double? heightDip)
     {
         if(windowClosed)return;
-        Root.UpdateLayout();
-        var contentHeight=TaskBody.DesiredSize.Height+ActionFooter.ActualHeight+2;
-        if(double.IsFinite(contentHeight)&&contentHeight>0)ResizeToHeight(contentHeight);
-    }
-    private void ResizeToHeight(double heightDip)
-    {
-        var scale=Root.XamlRoot.RasterizationScale;
+        var dpi=GetDpiForWindow(WindowNative.GetWindowHandle(this));
+        var scale=dpi>0?dpi/96d:1d;
         var area=DisplayArea.GetFromWindowId(AppWindow.Id,DisplayAreaFallback.Primary).WorkArea;
         var width=Math.Min((int)(600*scale),area.Width-32);
         // MoveAndResize takes the outer window rect; add the non-client frame so the
         // client area is tall enough and the ScrollViewer does not show a scrollbar.
-        var frame=Math.Max(0,AppWindow.Size.Height-AppWindow.ClientSize.Height);
-        var height=Math.Min((int)Math.Ceiling(heightDip*scale)+frame,area.Height-32);
+        var size=AppWindow.Size;
+        var clientSize=AppWindow.ClientSize;
+        var frameHeight=Math.Max(0,size.Height-clientSize.Height);
+        if(heightDip==null)
+        {
+            var frameWidth=Math.Max(0,size.Width-clientSize.Width);
+            var available=new Windows.Foundation.Size(Math.Max(0,width-frameWidth)/scale,double.PositiveInfinity);
+            TaskBody.Measure(available);
+            ActionFooter.Measure(available);
+            heightDip=TaskBody.DesiredSize.Height+ActionFooter.DesiredSize.Height+2;
+        }
+        var height=Math.Min((int)Math.Ceiling(heightDip.Value*scale)+frameHeight,area.Height-32);
         AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(area.X+(area.Width-width)/2,area.Y+(area.Height-height)/2,width,height));
     }
-    private async void Loaded(object sender,RoutedEventArgs args)
+    private void InitializeTask(string? startupError)
     {
-        if(loaded)return;loaded=true;Resize(request?.Action is "create" or "extract-to");
         if(startupError!=null){ShowFailure(startupError);return;}
         if(request==null){ShowFailure(T("没有可执行的任务。","There is no task to run."));return;}
         var action=request.Action;
@@ -121,8 +127,20 @@ public sealed partial class ShellTaskWindow:Window
         Title="New7z · "+Heading.Text;
         SourceText.Text=action=="extract-entries"?T($"{System.IO.Path.GetFileName(request.Paths[0])} · {request.Entries?.Length??0} 项",$"{System.IO.Path.GetFileName(request.Paths[0])} · {request.Entries?.Length??0} items"):request.Paths.Length==1?System.IO.Path.GetFileName(request.Paths[0]):T($"已选择 {request.Paths.Length} 个项目",$"Selected {request.Paths.Length} items");
         ToolTipService.SetToolTip(SourceText,string.Join(Environment.NewLine,request.Paths.Take(20)));
-        if(action is "create" or "extract-to" or "extract-entries"){Configure();return;}
-        PrepareTargets();await RunAsync();
+        if(action is "create" or "extract-to" or "extract-entries")Configure();
+        else
+        {
+            PrepareTargets();
+            ShowProgress();
+            UpdateStepStatus(0,action.StartsWith("create")?1:request.Paths.Length);
+        }
+        Root.Loaded+=Loaded;
+    }
+    private async void Loaded(object sender,RoutedEventArgs args)
+    {
+        Root.Loaded-=Loaded;
+        if(output!=null)output.Focus(FocusState.Programmatic);
+        else await RunAsync(progressPrepared:true);
     }
     private void Configure()
     {
@@ -159,7 +177,6 @@ public sealed partial class ShellTaskWindow:Window
             if(recycleSourceArchives)
                 Configuration.Children.Add(new TextBlock{Text=ArchiveRecycleSource.EnabledHint,TextWrapping=TextWrapping.Wrap});
         }
-        output.Focus(FocusState.Programmatic);Root.DispatcherQueue.TryEnqueue(ResizeToContent);
     }
     private async void Browse_Click(object sender,RoutedEventArgs args)
     {
@@ -207,30 +224,45 @@ public sealed partial class ShellTaskWindow:Window
         }).ToArray();
         destination=request.Action is "test" or "extract-named"?System.IO.Path.GetDirectoryName(request.Paths[0]):request.Action=="extract-to"&&request.Paths.Length>1?output!.Text:targets[0];
     }
-    private async Task RunAsync()
+    private void ShowProgress()
     {
-        if(running)return;running=true;cancellation.Dispose();cancellation=new();
-        passwordStoreNotice=null;
         TaskScrollViewer.VerticalAlignment=VerticalAlignment.Top;
         Configuration.Visibility=Visibility.Collapsed;StartButton.Visibility=Visibility.Collapsed;
         RetryButton.Visibility=Visibility.Collapsed;FeedbackButton.Visibility=Visibility.Collapsed;FolderButton.Visibility=Visibility.Collapsed;Message.IsOpen=false;
         ProgressSection.Visibility=Visibility.Visible;Progress.IsIndeterminate=true;Progress.Value=0;PercentText.Text="";
         CancelButton.Content=T("取消任务","Cancel Task");CancelButton.IsEnabled=true;
         DestinationText.Text=(request!.Action=="test"?T("位置：","Location: "):T("保存到：","Save to: "))+destination;
+    }
+    private void UpdateStepStatus(int index,int count)
+    {
+        var action=request!.Action;
+        var creating=action.StartsWith("create");
+        var suffix=count>1?$" · {index+1}/{count}":"…";
+        StatusText.Text=T((creating?"正在压缩":action=="test"?"正在测试":"正在解压")+suffix,(creating?"Compressing":action=="test"?"Testing":"Extracting")+suffix);
+        if(!creating)SourceText.Text=System.IO.Path.GetFileName(request.Paths[index]);
+    }
+    private async Task RunAsync(bool progressPrepared=false)
+    {
+        if(running)return;running=true;cancellation.Dispose();cancellation=new();
+        var action=request!.Action;
+        passwordStoreNotice=null;
+        if(!progressPrepared)
+        {
+            ShowProgress();
+            Root.DispatcherQueue.TryEnqueue(ResizeToContent);
+        }
         PersistSharedTask(T("正在处理","Running"));
-        Root.DispatcherQueue.TryEnqueue(ResizeToContent);
         bool succeeded=false;
         var readyToRecycle=new List<ArchiveRecycleSource>();
         var recycleWarnings=new List<string>();
         try
         {
             using var activity=ArchiveActivity.BeginTask();
-            var creating=request.Action.StartsWith("create");var count=creating?1:request.Paths.Length;
+            var creating=action.StartsWith("create");var count=creating?1:request.Paths.Length;
             for(var i=0;i<count;i++)
             {
                 cancellation.Token.ThrowIfCancellationRequested();batchIndex=i;
-                StatusText.Text=T((creating?"正在压缩":request.Action=="test"?"正在测试":"正在解压")+(count>1?$" · {i+1}/{count}":"…"),(creating?"Compressing":request.Action=="test"?"Testing":"Extracting")+(count>1?$" · {i+1}/{count}":"…"));
-                if(!creating)SourceText.Text=System.IO.Path.GetFileName(request.Paths[i]);
+                UpdateStepStatus(i,count);
                 var step=i;
                 var progress=new Progress<EngineProgress>(p=>
                 {
@@ -271,7 +303,7 @@ public sealed partial class ShellTaskWindow:Window
                     if(!await source.TryRecycleAsync(cancellation.Token))recycleWarnings.Add(source.FailureMessage);
             }
             Progress.IsIndeterminate=false;Progress.Value=100;PercentText.Text="100%";StatusText.Text=T("已完成","Completed");
-            ShowMessage(request.Action=="test"?T("完整性测试通过","Integrity Test Passed"):creating?T("压缩完成","Compression Complete"):T("解压完成","Extraction Complete"),request.Action=="test"?T("所选压缩包未发现完整性错误。","No integrity errors were found in the selected archives."):T("文件已保存到目标位置。","Files were saved to the target location."),InfoBarSeverity.Success);
+            ShowMessage(action=="test"?T("完整性测试通过","Integrity Test Passed"):creating?T("压缩完成","Compression Complete"):T("解压完成","Extraction Complete"),action=="test"?T("所选压缩包未发现完整性错误。","No integrity errors were found in the selected archives."):T("文件已保存到目标位置。","Files were saved to the target location."),InfoBarSeverity.Success);
             if(recycleWarnings.Count>0)
             {
                 if(!string.IsNullOrEmpty(passwordStoreNotice))recycleWarnings.Add(T("密码库未更新。","The password manager was not updated.")+" "+passwordStoreNotice);
@@ -286,7 +318,7 @@ public sealed partial class ShellTaskWindow:Window
         catch(Exception ex)
         {
             ShowFailure(ex.Message);PersistSharedTask(T("失败：","Failed: ")+ex.Message);RetryButton.Visibility=Visibility.Visible;
-            if(request.Action.StartsWith("extract",StringComparison.Ordinal)){extractionFailureHresult=ex.HResult;FeedbackButton.Visibility=Visibility.Visible;}
+            if(action.StartsWith("extract",StringComparison.Ordinal)){extractionFailureHresult=ex.HResult;FeedbackButton.Visibility=Visibility.Visible;}
         }
         finally
         {

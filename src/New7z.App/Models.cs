@@ -108,14 +108,16 @@ public sealed class ArchiveJob(string title,string destination)
 public sealed record CompressionChoice(string Value,string Display){public override string ToString()=>Display;}
 public static class CompressionOptions
 {
-    public static IReadOnlyList<CompressionChoice> For(string format)=>CompressionMethods.For(format).Select(value=>new CompressionChoice(value,Label(value))).ToArray();
-    public static string Label(string value)=>value switch
+    public static IReadOnlyList<CompressionChoice> For(string format)
     {
-        "LZMA2"=>Loc.T("LZMA2（推荐）","LZMA2 (recommended)"),
-        "Deflate"=>Loc.T("Deflate（推荐）","Deflate (recommended)"),
-        "Copy"=>Loc.T("存储（不压缩）","Store (no compression)"),
-        _=>value
-    };
+        var recommended=CompressionMethods.Default(format);
+        return CompressionMethods.For(format).Select(value=>new CompressionChoice(value,value switch
+        {
+            "Copy"=>Loc.T("存储（不压缩）","Store (no compression)"),
+            _ when value==recommended=>Loc.T(value+"（推荐）",value+" (recommended)"),
+            _=>value
+        })).ToArray();
+    }
     public static string Default(UserSettings settings,string format)=>format switch
     {
         "zip"=>CompressionMethods.Normalize("zip",settings.DefaultZipMethod)??CompressionMethods.Default("zip"),

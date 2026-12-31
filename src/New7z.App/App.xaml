@@ -3,5 +3,13 @@
     <SolidColorBrush x:Key="New7zAccent" Color="#0067C0"/>
     <SolidColorBrush x:Key="NavigationViewContentBackground" Color="{ThemeResource SolidBackgroundFillColorBase}"/>
     <Thickness x:Key="NavigationViewContentGridBorderThickness">0</Thickness>
+    <Style x:Key="New7zCardStyle" TargetType="Border">
+      <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
+      <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+    </Style>
+    <Style x:Key="New7zCardButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+      <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
+      <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+    </Style>
   </ResourceDictionary></Application.Resources>
 </Application>

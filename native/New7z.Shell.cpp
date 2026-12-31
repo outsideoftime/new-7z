@@ -133,7 +133,17 @@ static bool archive(const std::wstring& path){
  for(auto candidate:extensions)if(candidate!=L".001"&&candidate!=L".002"&&format==candidate)return true;return false;
 }
 static bool allArchives(const std::vector<std::wstring>& paths){return !paths.empty()&&std::all_of(paths.begin(),paths.end(),archive);}
-static DWORD selectionMask(const std::vector<std::wstring>& paths){if(paths.empty())return 0;return allArchives(paths)?(paths.size()==1?31:22):480;}
+static bool singleFile(const std::vector<std::wstring>& paths){
+ if(paths.size()!=1)return false;
+ const auto attributes=GetFileAttributesW(paths.front().c_str());
+ return attributes!=INVALID_FILE_ATTRIBUTES&&!(attributes&FILE_ATTRIBUTE_DIRECTORY);
+}
+static DWORD selectionMask(const std::vector<std::wstring>& paths){
+ if(paths.empty())return 0;
+ DWORD mask=allArchives(paths)?(paths.size()==1?30:22):480;
+ if(singleFile(paths))mask|=commandBit(L"open");
+ return mask;
+}
 static std::wstring quoteJson(const std::wstring& s){std::wstring out=L"\"";for(auto c:s){if(c==L'"')out+=L"\\\"";else if(c==L'\\')out+=L"\\\\";else if(c<32){wchar_t b[8];swprintf_s(b,L"\\u%04x",unsigned(c));out+=b;}else out+=c;}return out+L"\"";}
 // Windows 11 keeps the task process out of Explorer's job object with the desktop app
 // breakaway policy. Older systems may reject that attribute, so launch without it there.
@@ -193,7 +203,7 @@ public:
  ULONG STDMETHODCALLTYPE AddRef()override{return ++refs;}ULONG STDMETHODCALLTYPE Release()override{auto n=--refs;if(!n)delete this;return n;}
  HRESULT STDMETHODCALLTYPE GetTitle(IShellItemArray* items,PWSTR* title)override{
   if(items)cached=getPaths(items);const bool en=menuPreferences().english;std::wstring text=L"New7z";
-  if(action==L"open")text=en?L"Open with New7z":L"用 New7z 打开";else if(action==L"extract-named")text=en?L"Smart Extract":L"智能解压";
+  if(action==L"open")text=en?L"Open archive":L"打开压缩包";else if(action==L"extract-named")text=en?L"Smart Extract":L"智能解压";
   else if(action==L"extract-to")text=en?L"Extract to…":L"解压到…";else if(action==L"extract-here")text=en?L"Extract here":L"解压到当前文件夹";else if(action==L"test")text=en?L"Test archive":L"测试完整性";
   else if(action==L"create")text=en?L"New archive…":L"新建压缩包…";else if(action==L"create-7z")text=en?L"Compress to 7Z":L"压缩为 7Z";else if(action==L"create-zip")text=en?L"Compress to ZIP":L"压缩为 ZIP";else if(action==L"create-tar")text=en?L"Compress to TAR":L"压缩为 TAR";
   else if(action==L"hash")text=en?L"CRC SHA":L"哈希值";else if(action==L"hash-crc32")text=L"CRC-32";else if(action==L"hash-sha1")text=L"SHA-1";else if(action==L"hash-sha256")text=L"SHA-256";else if(action==L"hash-all")text=en?L"All":L"全部";
@@ -208,16 +218,23 @@ public:
  }
  HRESULT STDMETHODCALLTYPE GetCanonicalName(GUID* id)override{*id=canonicalBase;id->Data1^=canonicalBit(action);return S_OK;}
  HRESULT STDMETHODCALLTYPE GetState(IShellItemArray* items,BOOL,EXPCMDSTATE* state)override{if(items)cached=getPaths(items);const auto preferences=menuPreferences();auto mask=preferences.commands&selectionMask(cached);*state=preferences.enabled&&(action.empty()?mask!=0:(mask&commandBit(action))!=0)?ECS_ENABLED:ECS_HIDDEN;return S_OK;}
- HRESULT STDMETHODCALLTYPE Invoke(IShellItemArray* items,IBindCtx*)override{try{const auto preferences=menuPreferences();if(!preferences.enabled||!(preferences.commands&commandBit(action)))return E_ACCESSDENIED;return dispatch(action,getPaths(items));}catch(...){return E_OUTOFMEMORY;}}
+ HRESULT STDMETHODCALLTYPE Invoke(IShellItemArray* items,IBindCtx*)override{
+  try{
+   const auto preferences=menuPreferences();
+   if(!preferences.enabled||!(preferences.commands&commandBit(action)))return E_ACCESSDENIED;
+   const auto paths=getPaths(items);
+   if(action==L"open"&&!singleFile(paths))return E_INVALIDARG;
+   return dispatch(action,paths);
+  }catch(...){return E_OUTOFMEMORY;}
+ }
  HRESULT STDMETHODCALLTYPE GetFlags(EXPCMDFLAGS* flags)override{*flags=action.empty()||action==L"hash"?ECF_HASSUBCOMMANDS:ECF_DEFAULT;return S_OK;}
  HRESULT STDMETHODCALLTYPE EnumSubCommands(IEnumExplorerCommand** result)override{
   *result=nullptr;
   if(action==L"hash")return E_NOTIMPL;
   if(!action.empty())return E_NOTIMPL;std::vector<IExplorerCommand*> list;
-  const auto preferences=menuPreferences();auto mask=preferences.enabled?preferences.commands:0;
+  const auto preferences=menuPreferences();auto mask=preferences.enabled?preferences.commands&selectionMask(cached):0;
   auto add=[&](const wchar_t* verb){if(mask&commandBit(verb))list.push_back(new Command(verb,cached,canonicalBase));};
-  if(allArchives(cached)){if(cached.size()==1)add(L"open");for(auto verb:{L"extract-named",L"extract-to"})add(verb);if(cached.size()==1)add(L"extract-here");add(L"test");}
-  else for(auto verb:{L"create",L"create-7z",L"create-zip",L"create-tar"})add(verb);
+  for(auto verb:{L"open",L"extract-named",L"extract-to",L"extract-here",L"test",L"create",L"create-7z",L"create-zip",L"create-tar"})add(verb);
   *result=new Commands(std::move(list));return S_OK;
  }
 };

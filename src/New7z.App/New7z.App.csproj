@@ -15,6 +15,8 @@
   <PropertyGroup Condition="'$(StorePackage)' == 'true'">
     <WindowsPackageType>MSIX</WindowsPackageType><EnableMsixTooling>true</EnableMsixTooling>
     <SelfContained>true</SelfContained>
+    <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
+    <PublishReadyToRun>false</PublishReadyToRun>
     <TargetPlatformMinVersion>10.0.22000.0</TargetPlatformMinVersion>
     <AppxPackageDir>$(MSBuildProjectDirectory)/../../artifacts/msix/</AppxPackageDir>
     <AppxSymbolPackageEnabled>false</AppxSymbolPackageEnabled>
@@ -34,6 +36,7 @@
   <ItemGroup><Content Include="../../installer/Integrate-Shell.ps1" Link="Installer/Integrate-Shell.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
   <ItemGroup><Content Include="../../图标/logo.png" Link="Assets/logo.png" CopyToOutputDirectory="PreserveNewest" /><Content Include="../../artifacts/native/$(New7zArchitecture)/*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /><Content Include="../../7zSdk/Source/DOC/License.txt" Link="Licenses/7-Zip-License.txt" CopyToOutputDirectory="PreserveNewest" /><Content Include="../../7zSdk/Source/DOC/copying.txt" Link="Licenses/LGPL.txt" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
   <ItemGroup Condition="'$(StorePackage)' == 'true'">
+    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="1.8.260921001" />
     <AppxManifest Include="Package.appxmanifest" />
     <Content Include="Assets/Store/*.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../artifacts/native/$(New7zArchitecture)/New7z.ShellHost.exe" Link="New7z.ShellHost.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

@@ -28,8 +28,8 @@ pwsh -File scripts/build-msix.ps1 -RequireStoreIdentity
 
 产物：
 
-- `artifacts/msix/New7z.App_<版本>_x64.msixupload` —— 提交到 Partner Center 的文件
-- `artifacts/msix/New7z.App_<版本>_x64_Test/*.msix` —— 本地测试用的包（未签名）
+- `artifacts/msix/store-x64/New7z.App_<版本>_x64.msixupload` —— 提交到 Partner Center 的文件
+- `artifacts/msix/store-x64/New7z.App_<版本>_x64_Test/*.msix` —— 本地测试用的包（未签名）
 
 ## 3. 提交认证
 

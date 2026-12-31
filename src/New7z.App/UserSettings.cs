@@ -4,6 +4,13 @@ using New7z.Core;
 
 namespace New7z.App;
 
+public enum ArchiveEntryOpenMode
+{
+    Preview,
+    SystemApp,
+    PreviewOrSystemApp
+}
+
 public sealed class UserSettings
 {
     public string Theme {get;set;}="system";
@@ -18,6 +25,7 @@ public sealed class UserSettings
     public Dictionary<string,string> FormatIcons {get;set;}=[];
     public string DoubleClickAction {get;set;}="open";
     public bool OpenArchiveEntryWithSystemAppOnDoubleClick {get;set;}
+    public ArchiveEntryOpenMode? ArchiveEntryDoubleClickMode {get;set;}
     public bool ShowRecent {get;set;}=true;
     public int VisibleColumns {get;set;}=ColumnSize|ColumnPacked|ColumnModified;
     public string ArchiveViewMode {get;set;}="list";
@@ -107,6 +115,7 @@ public sealed class UserSettings
         DefaultFormat=value.DefaultFormat;Default7zMethod=value.Default7zMethod;DefaultZipMethod=value.DefaultZipMethod;
         RecycleArchiveAfterExtraction=value.RecycleArchiveAfterExtraction;
         DoubleClickAction=value.DoubleClickAction;OpenArchiveEntryWithSystemAppOnDoubleClick=value.OpenArchiveEntryWithSystemAppOnDoubleClick;
+        ArchiveEntryDoubleClickMode=value.ArchiveEntryDoubleClickMode;
         VisibleColumns=value.VisibleColumns;ArchiveViewMode=value.ArchiveViewMode;ArchiveGridItemSize=value.ArchiveGridItemSize;ShowRecent=value.ShowRecent;
         WindowWidth=value.WindowWidth;WindowHeight=value.WindowHeight;WindowMaximized=value.WindowMaximized;PaneExpanded=value.PaneExpanded;
         FormatIcons=value.FormatIcons;Recent=value.Recent;AutoCheckUpdates=value.AutoCheckUpdates;
@@ -114,6 +123,13 @@ public sealed class UserSettings
         baseline=Serialize(this);
     }
     public static string NormalizeDoubleClick(string? value)=>string.Equals(value,"smart-extract",StringComparison.OrdinalIgnoreCase)?"smart-extract":"open";
+    public ArchiveEntryOpenMode GetArchiveEntryDoubleClickMode()=>ArchiveEntryDoubleClickMode switch
+    {
+        ArchiveEntryOpenMode.Preview=>ArchiveEntryOpenMode.Preview,
+        ArchiveEntryOpenMode.SystemApp=>ArchiveEntryOpenMode.SystemApp,
+        ArchiveEntryOpenMode.PreviewOrSystemApp=>ArchiveEntryOpenMode.PreviewOrSystemApp,
+        _=>OpenArchiveEntryWithSystemAppOnDoubleClick?ArchiveEntryOpenMode.SystemApp:ArchiveEntryOpenMode.Preview
+    };
     public static string NormalizeArchiveViewMode(string? value)=>string.Equals(value,"grid",StringComparison.OrdinalIgnoreCase)?"grid":"list";
     public static int NormalizeArchiveGridItemSize(int value)=>Math.Clamp(value,144,320);
     public static int NormalizeColumns(int value)=>value&(ColumnSize|ColumnPacked|ColumnModified|ColumnCreated|ColumnAccessed|ColumnAttributes|ColumnEncrypted|ColumnComment|ColumnCrc|ColumnMethod|ColumnCharacteristics|ColumnHostOS|ColumnVersion|ColumnVolumeIndex|ColumnOffset|ColumnFolders|ColumnFiles);

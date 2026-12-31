@@ -16,7 +16,10 @@
 #include <sstream>
 #include <unordered_map>
 #include "../7zSdk/Source/CPP/Common/MyInitGuid.h"
+#include "../7zSdk/Source/C/CpuArch.h"
 #include "../7zSdk/Source/CPP/7zip/Archive/IArchive.h"
+#include "../7zSdk/Source/CPP/7zip/Archive/Rar/RarHeader.h"
+#include "../7zSdk/Source/CPP/7zip/ICoder.h"
 #include "../7zSdk/Source/CPP/7zip/IPassword.h"
 
 using Progress = int(__cdecl*)(unsigned long long, unsigned long long, void*);
@@ -230,9 +233,12 @@ public:
 };
 struct Archive {
   Ptr<IInArchive> archive;Ptr<IInStream> input;Status status;
+  static constexpr BYTE Rar4Handler=0x03;
+  static constexpr BYTE CpioHandler=0xED;
   static constexpr BYTE TarHandler=0xEE;
   UInt32 formatIndex=0;
-  bool isTar=false;
+  bool usesDotRoot=false;
+  bool isRar4=false;
   std::wstring fileName;
   Archive(const wchar_t* pw,Progress cb,void* ctx):status(pw,cb,ctx){}
   ~Archive(){if(archive.p)archive->Close();}
@@ -261,7 +267,9 @@ struct Archive {
       const UInt64 check=1<<23;
       result=candidate->Open(input.p,&check,callback.p);
       if(result==S_OK){
-        archive.p=candidate.p;candidate.p=nullptr;formatIndex=i;isTar=candidateIsTar;
+        archive.p=candidate.p;candidate.p=nullptr;formatIndex=i;
+        usesDotRoot=candidateIsTar||id.Data4[5]==CpioHandler;
+        isRar4=id.Data4[5]==Rar4Handler;
         return S_OK;
       }
       candidate->Close();
@@ -275,7 +283,7 @@ struct Archive {
     if(FAILED(hr))return hr;
     if(name.v.vt==VT_BSTR&&name.v.bstrVal&&*name.v.bstrVal){
       path=name.v.bstrVal;
-      if(isTar){
+      if(usesDotRoot){
         size_t start=0;
         while(path.compare(start,2,L"./")==0||path.compare(start,2,L".\\")==0)start+=2;
         path.erase(0,start);
@@ -698,6 +706,178 @@ API int __cdecl NzCreateArchiveDragDataIsolated(IUnknown* package,HWND owner,con
 }
 API int __cdecl NzArchiveDragWasTransferred(DragDataObject* session){return session&&session->wasTransferred(DROPEFFECT_NONE)?1:0;}
 API void __cdecl NzReleaseArchiveDragData(DragDataObject* session){if(session)session->Release();}
+
+namespace {
+namespace RarHeader = NArchive::NRar::NHeader;
+
+class RarCommentInput final : public ISequentialInStream {
+  const std::vector<Byte>& bytes;
+  size_t position=0;
+public:
+  explicit RarCommentInput(const std::vector<Byte>& data):bytes(data){}
+  REFS
+  METHOD(QueryInterface,(REFIID iid,void** out)){
+    *out=nullptr;
+    if(iid!=IID_IUnknown&&iid!=IID_ISequentialInStream)return E_NOINTERFACE;
+    *out=static_cast<ISequentialInStream*>(this);
+    AddRef();
+    return S_OK;
+  }
+  METHOD(Read,(void* data,UInt32 size,UInt32* processed)){
+    const auto count=static_cast<UInt32>(std::min<size_t>(size,bytes.size()-position));
+    if(count)memcpy(data,bytes.data()+position,count);
+    position+=count;
+    if(processed)*processed=count;
+    return S_OK;
+  }
+};
+
+class RarCommentProgress final : public ICompressProgressInfo {
+  Status& status;
+  UInt64 position;
+public:
+  RarCommentProgress(Status& status,UInt64 position):status(status),position(position){}
+  REFS
+  METHOD(QueryInterface,(REFIID iid,void** out)){
+    *out=nullptr;
+    if(iid!=IID_IUnknown&&iid!=IID_ICompressProgressInfo)return E_NOINTERFACE;
+    *out=static_cast<ICompressProgressInfo*>(this);
+    AddRef();
+    return S_OK;
+  }
+  METHOD(SetRatioInfo,(const UInt64*,const UInt64*)){
+    return status.report(position);
+  }
+};
+
+bool readRarBytes(IInStream* stream,UInt64 offset,void* data,UInt32 size){
+  UInt32 read=0;
+  return stream->Seek(offset,FILE_BEGIN,nullptr)==S_OK&&
+    stream->Read(data,size,&read)==S_OK&&read==size;
+}
+
+UInt32 getRarCrc(IHasher* crc,const Byte* bytes,UInt32 size){
+  Byte digest[4];
+  crc->Init();
+  crc->Update(bytes,size);
+  crc->Final(digest);
+  return GetUi32(digest);
+}
+
+HRESULT decodeRarComment(Byte method,Byte version,std::vector<Byte>& bytes,UInt64 unpackedSize,Status& status,UInt64 position){
+  if(method=='0')return bytes.size()==unpackedSize?S_OK:S_FALSE;
+  if(method<'1'||method>'5'||version>40)return S_FALSE;
+
+  // Use the same RAR decoder IDs as the 7-Zip RAR handler.
+  const Byte decoder=version<20?1:version<29?2:3;
+  const GUID id={k_7zip_GUID_Data1,k_7zip_GUID_Data2,k_7zip_GUID_Data3_Decoder,{decoder,3,4,0,0,0,0,0}};
+  Ptr<ICompressCoder> coder;
+  Ptr<ICompressSetDecoderProperties2> properties;
+  if(createObject(&id,&IID_ICompressCoder,reinterpret_cast<void**>(coder.out()))!=S_OK||
+    coder->QueryInterface(IID_ICompressSetDecoderProperties2,reinterpret_cast<void**>(properties.out()))!=S_OK)return S_FALSE;
+  const Byte solid=0;
+  if(properties->SetDecoderProperties2(&solid,1)!=S_OK)return S_FALSE;
+
+  Ptr<ISequentialInStream> input;input.p=new RarCommentInput(bytes);
+  Ptr<Output> output;output.p=new Output(nullptr,unpackedSize);
+  // The RAR3 decoder calls SetRatioInfo even when the caller has no progress UI.
+  Ptr<RarCommentProgress> progress;progress.p=new RarCommentProgress(status,position);
+  const UInt64 packedSize=bytes.size();
+  const HRESULT decoded=coder->Code(input.p,output.p,&packedSize,&unpackedSize,progress.p);
+  if(decoded!=S_OK)return decoded;
+  if(output->written!=unpackedSize)return S_FALSE;
+  bytes.swap(output->bytes);
+  return S_OK;
+}
+
+HRESULT readRar4Comment(Archive& archive,std::wstring& text){
+  constexpr UInt64 maxCommentSize=256*1024;
+  constexpr Byte marker[]={0x52,0x61,0x72,0x21,0x1a,0x07,0};
+  constexpr UInt32 blockPrefixSize=7;
+  constexpr UInt32 fileHeaderSize=32;
+  Variant offset;
+  archive.archive->GetArchiveProperty(kpidOffset,&offset.v);
+  const UInt64 start=offset.v.vt==VT_UI8?offset.v.uhVal.QuadPart:0;
+  UInt64 end=0;
+  auto stream=archive.input.p;
+  Byte main[sizeof(marker)+RarHeader::NArchive::kArchiveHeaderSize];
+  if(stream->Seek(0,FILE_END,&end)!=S_OK||start>end||end-start<sizeof(main)||
+    !readRarBytes(stream,start,main,sizeof(main))||memcmp(main,marker,sizeof(marker))!=0)return S_OK;
+  const Byte* mainHeader=main+sizeof(marker);
+  const UInt32 mainSize=GetUi16(mainHeader+5);
+  if(mainHeader[2]!=RarHeader::NBlockType::kArchiveHeader||mainSize<RarHeader::NArchive::kArchiveHeaderSize||
+    (GetUi16(mainHeader+3)&RarHeader::NArchive::kBlockEncryption))return S_OK;
+
+  UInt64 position=start+sizeof(marker);
+  if(mainSize>end-position)return S_OK;
+  position+=mainSize;
+
+  // The RAR handler skips service blocks. Walk their headers without extracting entries.
+  while(end-position>=blockPrefixSize){
+    if(FAILED(archive.status.report(position)))return E_ABORT;
+    Byte block[fileHeaderSize+8+3];
+    const auto prefix=static_cast<UInt32>(std::min<UInt64>(sizeof(block),end-position));
+    if(!readRarBytes(stream,position,block,prefix))break;
+    const Byte type=block[2];
+    const UInt32 flags=GetUi16(block+3);
+    const UInt32 headerSize=GetUi16(block+5);
+    if(headerSize<blockPrefixSize||headerSize>end-position||type==RarHeader::NBlockType::kEndOfArchive)break;
+
+    const bool service=type==RarHeader::NBlockType::kSubBlock;
+    const bool fileHeader=service||type==RarHeader::NBlockType::kFileHeader;
+    const bool large=fileHeader&&(flags&RarHeader::NFile::kSize64Bits);
+    const UInt32 nameOffset=fileHeaderSize+(large?8:0);
+    UInt64 packed=0;
+    if(fileHeader||(flags&RarHeader::NBlock::kLongBlock)){
+      if(headerSize<(fileHeader?nameOffset:11))break;
+      packed=GetUi32(block+7);
+      if(large)packed|=UInt64(GetUi32(block+32))<<32;
+    }
+    const UInt64 dataPosition=position+headerSize;
+    if(packed>end-dataPosition)break;
+
+    if(service&&headerSize>=nameOffset+3&&GetUi16(block+26)==3&&memcmp(block+nameOffset,"CMT",3)==0){
+      constexpr UInt32 unsupportedFlags=RarHeader::NFile::kSplitBefore|RarHeader::NFile::kSplitAfter|
+        RarHeader::NFile::kEncrypted|RarHeader::NFile::kComment|RarHeader::NFile::kSolid;
+      UInt64 unpacked=GetUi32(block+11);
+      if(large)unpacked|=UInt64(GetUi32(block+36))<<32;
+      if((flags&unsupportedFlags)||!packed||!unpacked||packed>maxCommentSize||unpacked>maxCommentSize)break;
+
+      const GUID id={k_7zip_GUID_Data1,k_7zip_GUID_Data2,k_7zip_GUID_Data3_Hasher,{1,0,0,0,0,0,0,0}};
+      Ptr<IHasher> crc;
+      if(createObject(&id,&IID_IHasher,reinterpret_cast<void**>(crc.out()))!=S_OK||crc->GetDigestSize()!=4)break;
+      std::vector<Byte> header(headerSize);
+      if(!readRarBytes(stream,position,header.data(),headerSize)||
+        (getRarCrc(crc.p,header.data()+2,headerSize-2)&0xffff)!=GetUi16(block))break;
+
+      std::vector<Byte> bytes(static_cast<size_t>(packed));
+      if(!readRarBytes(stream,dataPosition,bytes.data(),static_cast<UInt32>(packed)))break;
+      const HRESULT decoded=decodeRarComment(block[25],block[24],bytes,unpacked,archive.status,dataPosition);
+      if(decoded==E_ABORT)return decoded;
+      if(decoded!=S_OK||getRarCrc(crc.p,bytes.data(),static_cast<UInt32>(unpacked))!=GetUi32(block+16))break;
+
+      // The CMT subheader's attribute field identifies UTF-16LE; plain comments use ANSI.
+      if(GetUi32(block+28)&1){
+        if(bytes.size()%2!=0)break;
+        text.resize(bytes.size()/2);
+        for(size_t i=0;i<text.size();++i)text[i]=GetUi16(bytes.data()+i*2);
+      }else{
+        const auto length=static_cast<int>(bytes.size());
+        const auto data=reinterpret_cast<const char*>(bytes.data());
+        const int count=MultiByteToWideChar(CP_ACP,0,data,length,nullptr,0);
+        if(count>0){
+          text.resize(count);
+          if(!MultiByteToWideChar(CP_ACP,0,data,length,text.data(),count))text.clear();
+        }
+      }
+      break;
+    }
+    position=dataPosition+packed;
+  }
+  return S_OK;
+}
+}
+
 API int __cdecl NzComment(const wchar_t* path,const wchar_t* password,wchar_t** comment,Progress progress,void* ctx){
   if(!comment)return E_POINTER;*comment=nullptr;
   try{
@@ -705,6 +885,7 @@ API int __cdecl NzComment(const wchar_t* path,const wchar_t* password,wchar_t** 
     Variant prop;hr=a.archive->GetArchiveProperty(kpidComment,&prop.v);if(FAILED(hr))return hr;
     std::wstring text;
     if(prop.v.vt==VT_BSTR&&prop.v.bstrVal)text=prop.v.bstrVal;
+    if(text.empty()&&a.isRar4){hr=readRar4Comment(a,text);if(FAILED(hr))return hr;}
     const auto n=(text.size()+1)*sizeof(wchar_t);
     *comment=static_cast<wchar_t*>(CoTaskMemAlloc(n));if(!*comment)return E_OUTOFMEMORY;
     memcpy(*comment,text.c_str(),n);return S_OK;
@@ -730,7 +911,7 @@ API int __cdecl NzList(const wchar_t* path,const wchar_t* password,UInt32 metada
       Variant size,packed,dir,encrypted,modified,created,accessed,attrs,comment,crc,method,characteristics,host,version,volume,offset,folders,files;
       a.archive->GetProperty(i,kpidSize,&size.v);a.archive->GetProperty(i,kpidPackSize,&packed.v);
       a.archive->GetProperty(i,kpidIsDir,&dir.v);a.archive->GetProperty(i,kpidEncrypted,&encrypted.v);a.archive->GetProperty(i,kpidMTime,&modified.v);
-      if(a.isTar&&propBool(dir.v)&&(name.empty()||name==L"."))continue;
+      if(a.usesDotRoot&&propBool(dir.v)&&(name.empty()||name==L"."))continue;
       if(metadataMask&MetadataCreated)a.archive->GetProperty(i,kpidCTime,&created.v);
       if(metadataMask&MetadataAccessed)a.archive->GetProperty(i,kpidATime,&accessed.v);
       if(metadataMask&MetadataAttributes)a.archive->GetProperty(i,kpidAttrib,&attrs.v);

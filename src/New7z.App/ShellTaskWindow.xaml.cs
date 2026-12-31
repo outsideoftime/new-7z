@@ -94,6 +94,7 @@ public sealed partial class ShellTaskWindow:Window
     }
     private void ResizeToContent()
     {
+        if(windowClosed)return;
         Root.UpdateLayout();
         var contentHeight=TaskBody.DesiredSize.Height+ActionFooter.ActualHeight+2;
         if(double.IsFinite(contentHeight)&&contentHeight>0)ResizeToHeight(contentHeight);
@@ -325,13 +326,18 @@ public sealed partial class ShellTaskWindow:Window
                         var roots=new HashSet<string>(wanted,StringComparer.Ordinal);
                         entries=entries.Where(e=>roots.Contains(e.NormalizedPath)||roots.Any(r=>e.NormalizedPath.StartsWith(r+"/",StringComparison.Ordinal))).ToList();
                     }
-                    var actualTarget=request.Action=="extract-named"?SmartExtraction.GetDestination(System.IO.Path.GetDirectoryName(source)!,target,entries):target;
-                    if(request.Action=="extract-named"&&request.Paths.Length==1)
+                    var smart=request.Action=="extract-named";
+                    var sourceFolder=smart?System.IO.Path.GetDirectoryName(source):null;
+                    var actualTarget=sourceFolder!=null?SmartExtraction.GetDestination(sourceFolder,target,entries):target;
+                    if(smart&&request.Paths.Length==1)
                     {
                         destination=actualTarget;DestinationText.Text=T("保存到：","Save to: ")+destination;
                         PersistSharedTask(StatusText.Text);
                     }
                     var result=await engine.ExtractAsync(source,entries,actualTarget,(ConflictPolicy)(conflict?.SelectedIndex??0),key,progress,cancellation.Token,checkRecycleEligibility:checkRecycleEligibility);
+                    ShellIntegration.NotifyDirectoryUpdated(actualTarget);
+                    if(sourceFolder!=null&&!string.Equals(sourceFolder,actualTarget,StringComparison.OrdinalIgnoreCase))
+                        ShellIntegration.NotifyDirectoryUpdated(sourceFolder);
                     canRecycle=!incorrectPassword&&result.CanRecycleSource;
                 }
                 RememberPassword(source,key);
@@ -383,8 +389,10 @@ public sealed partial class ShellTaskWindow:Window
         Message.Title=title;Message.Message=text;Message.Severity=severity;Message.IsOpen=true;
         // A message added after the window was sized to its form lands below the visible
         // area; grow the configure window and make sure the message is on screen.
+        // The queued callback can outlive an auto-closed window (Close runs right after the
+        // task finishes), and touching XamlRoot after Closed crashes WinUI.
         var grow=TaskScrollViewer.VerticalAlignment==VerticalAlignment.Top;
-        Root.DispatcherQueue.TryEnqueue(()=>{if(grow)ResizeToContent();Message.StartBringIntoView();});
+        Root.DispatcherQueue.TryEnqueue(()=>{if(windowClosed)return;if(grow)ResizeToContent();Message.StartBringIntoView();});
     }
     private void ShowFailure(string error)
     {

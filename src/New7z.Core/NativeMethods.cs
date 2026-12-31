@@ -62,6 +62,10 @@ internal static class NativeMethods
         [MarshalAs(UnmanagedType.LPArray, ArraySubType=UnmanagedType.LPWStr,SizeParamIndex=8)] string[] addPaths,
         [MarshalAs(UnmanagedType.LPArray, ArraySubType=UnmanagedType.LPWStr,SizeParamIndex=8)] string[] addNames, uint addCount, ProgressCallback progress, IntPtr context);
     [DllImport("shell32.dll")] internal static extern void SHChangeNotify(uint eventId,uint flags,IntPtr item1,IntPtr item2);
+    [DllImport("shell32.dll",EntryPoint="SHChangeNotify",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    internal static extern void SHChangeNotifyPath(uint eventId,uint flags,string item1,IntPtr item2);
+    [DllImport("shell32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    internal static extern int SHParseDisplayName(string name,IntPtr bindContext,out IntPtr item,uint attributes,IntPtr attributesOut);
 
     internal static void NotifyShellAssociationsChanged()=>SHChangeNotify(0x08000000,0x1000,IntPtr.Zero,IntPtr.Zero);
 }

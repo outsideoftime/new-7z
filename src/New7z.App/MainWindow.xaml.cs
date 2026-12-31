@@ -158,10 +158,28 @@ public sealed partial class MainWindow:Window
                 "tasks"=>T("任务中心","Tasks"),
                 _=>item.Content
             };
-        if(Navigation.SettingsItem is NavigationViewItem settingsItem)settingsItem.Content=T("设置","Settings");
+        var settingsLabel=T("设置","Settings");
+        SettingsNavigationItem.Content=settingsLabel;
+        AutomationProperties.SetName(SettingsNavigationItem,settingsLabel);
+        ToolTipService.SetToolTip(SettingsNavigationItem,settingsLabel);
+        LocalizePaneToggle();
         var closeLabel=T("关闭提示","Dismiss notification");
         AutomationProperties.SetName(DismissNotification,closeLabel);
         ToolTipService.SetToolTip(DismissNotification,closeLabel);
+    }
+    private void LocalizePaneToggle()
+    {
+        if(FindPaneToggle(Navigation) is not { } button)return;
+        var label=Navigation.IsPaneOpen?T("关闭导航","Close navigation"):T("打开导航","Open navigation");
+        AutomationProperties.SetName(button,label);
+        ToolTipService.SetToolTip(button,label);
+    }
+    private static Button? FindPaneToggle(DependencyObject node)
+    {
+        if(node is Button {Name:"TogglePaneButton"} button)return button;
+        for(var i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)
+            if(FindPaneToggle(VisualTreeHelper.GetChild(node,i)) is { } child)return child;
+        return null;
     }
     private void SaveExplorerLanguage()=>ExplorerPreferencesStore.SetLanguage(Loc.Language,!AppEnvironment.IsStoreBuild);
     private string FormatIconPath(string name)
@@ -192,7 +210,7 @@ public sealed partial class MainWindow:Window
     {
         var b=new Button{Content=label,Padding=new Thickness(14,7,14,7)};if(primary)b.Style=(Style)Application.Current.Resources["AccentButtonStyle"];b.Click+=action;return b;
     }
-    private static Border Card(UIElement child)=>new(){Child=child,Padding=new Thickness(22),CornerRadius=new CornerRadius(8),BorderThickness=new Thickness(1),BorderBrush=(Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],Background=(Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"]};
+    private static Border Card(UIElement child)=>new(){Child=child,Padding=new Thickness(22),CornerRadius=new CornerRadius(8),BorderThickness=new Thickness(1),Style=(Style)Application.Current.Resources["New7zCardStyle"]};
     private static TextBox Input(string label,string value="")=>new(){Header=label,Text=value,HorizontalAlignment=HorizontalAlignment.Stretch};
     private void ShowContent(UIElement content)
     {
@@ -238,12 +256,13 @@ public sealed partial class MainWindow:Window
     }
     private void SelectPage(string name)
     {
-        var item=name=="settings"?Navigation.SettingsItem:Navigation.MenuItems.Cast<NavigationViewItem>().First(i=>i.Tag?.ToString()==name);
+        var item=name=="settings"?SettingsNavigationItem:Navigation.MenuItems.Cast<NavigationViewItem>().First(i=>i.Tag?.ToString()==name);
         if(!ReferenceEquals(Navigation.SelectedItem,item))Navigation.SelectedItem=item;
         NavigateTo(name);
     }
     private void PaneChanged(NavigationView sender,object args)
     {
+        DispatcherQueue.TryEnqueue(LocalizePaneToggle);
         if(!IsAutomationLaunch()&&settings.PaneExpanded!=Navigation.IsPaneOpen)
         {settings.PaneExpanded=Navigation.IsPaneOpen;settings.Save();}
     }
@@ -251,7 +270,7 @@ public sealed partial class MainWindow:Window
     {
         if(!initialized)return;
         var selectedItem=args.SelectedItem;
-        var next=args.IsSettingsSelected?"settings":(selectedItem as NavigationViewItem)?.Tag?.ToString()??"home";
+        var next=(selectedItem as NavigationViewItem)?.Tag?.ToString()??"home";
         // Let WinUI finish the sidebar selection before removing the current page's controls.
         DispatcherQueue.TryEnqueue(()=>
         {
@@ -527,10 +546,10 @@ public sealed partial class MainWindow:Window
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,async()=>
                 {
                     if(page=="archive"&&archive==sourceArchive&&folder==sourceFolder)
-                        await ActivateRowAsync(entry,settings.OpenArchiveEntryWithSystemAppOnDoubleClick);
+                        await ActivateRowAsync(entry,settings.GetArchiveEntryDoubleClickMode());
                 });
             }
-        };fileList.KeyDown+=async(_,e)=>{if(e.Key==VirtualKey.Enter&&fileList.SelectedItem is ArchiveRow row){e.Handled=true;await ActivateRowAsync(row.Entry,settings.OpenArchiveEntryWithSystemAppOnDoubleClick);}else if(e.Key==VirtualKey.Delete){e.Handled=true;await DeleteSelectedAsync();}else if(e.Key==VirtualKey.C&&IsControlDown()){e.Handled=true;await CopySelectedAsync();}else if(e.Key==VirtualKey.A&&IsControlDown()){e.Handled=true;SelectAllRows();}};
+        };fileList.KeyDown+=async(_,e)=>{if(e.Key==VirtualKey.Enter&&fileList.SelectedItem is ArchiveRow row){e.Handled=true;await ActivateRowAsync(row.Entry,settings.GetArchiveEntryDoubleClickMode());}else if(e.Key==VirtualKey.Delete){e.Handled=true;await DeleteSelectedAsync();}else if(e.Key==VirtualKey.C&&IsControlDown()){e.Handled=true;await CopySelectedAsync();}else if(e.Key==VirtualKey.A&&IsControlDown()){e.Handled=true;SelectAllRows();}};
         // WinUI owns gesture recognition and input tracking. A native data object
         // supplies 7-Zip-style delayed rendering through IDataObjectProvider.
         fileList.DragItemsStarting+=FileListDragItemsStarting;
@@ -579,11 +598,13 @@ public sealed partial class MainWindow:Window
     }
     private static readonly HashSet<string> InstallerExtensions=new(StringComparer.OrdinalIgnoreCase){".exe",".msi",".msix",".appx",".msu"};
     private static bool IsInstallerEntry(ArchiveEntry entry)=>!entry.IsDirectory&&!entry.IsLink&&InstallerExtensions.Contains(entry.Extension);
-    private async Task ActivateRowAsync(ArchiveEntry entry,bool useSystemApp=false)
+    private async Task ActivateRowAsync(ArchiveEntry entry,ArchiveEntryOpenMode mode=ArchiveEntryOpenMode.Preview)
     {
         if(entry.IsDirectory)SetFolder(entry.NormalizedPath);
         else if(IsInstallerEntry(entry))await RunEntryAsync(entry);
-        else if(useSystemApp)await OpenExtractedEntryAsync(entry);
+        else if(mode==ArchiveEntryOpenMode.SystemApp||
+            (mode==ArchiveEntryOpenMode.PreviewOrSystemApp&&!entry.IsLink&&!entry.IsImage&&!entry.IsText))
+            await OpenExtractedEntryAsync(entry);
         else await ShowPreviewAsync(entry);
     }
 
@@ -1200,8 +1221,32 @@ public sealed partial class MainWindow:Window
         icon.Children.Add(Text(T("替换应用内品牌图标。不会修改 EXE、任务栏或系统文件关联。","Replace the brand icon inside the app. EXE, taskbar and file associations are not changed."),12));
         var preview=new Image{Width=96,Height=96,HorizontalAlignment=HorizontalAlignment.Left,Source=BrandImage.Source};
         icon.Children.Add(preview);
-        icon.Children.Add(Button(T("替换 PNG 图标","Replace PNG icon"),async(_,_)=>{try{var target=await PickPngAsync("custom-icon");if(target.Length==0)return;var previous=settings.IconPath;settings.IconPath=target;settings.Save();ApplyIcon();preview.Source=BrandImage.Source;DeleteCustomIcon(previous);}catch(Exception ex){Notify(ex.Message,InfoBarSeverity.Error);}}));
-        icon.Children.Add(Button(T("恢复默认","Restore default"),(_,_)=>{var previous=settings.IconPath;settings.IconPath=null;settings.Save();ApplyIcon();preview.Source=BrandImage.Source;DeleteCustomIcon(previous);}));
+        void SaveBrandIcon(string? path)
+        {
+            var previous=settings.IconPath;
+            settings.IconPath=path;
+            try{settings.Save();}
+            catch{settings.IconPath=previous;DeleteCustomIcon(path);throw;}
+            ApplyIcon();preview.Source=BrandImage.Source;DeleteCustomIcon(previous);
+        }
+        var resetIcon=Button(T("恢复默认","Restore default"),(sender,_)=>
+        {
+            try{SaveBrandIcon(null);((Button)sender).IsEnabled=false;}
+            catch(Exception ex){Notify(ex.Message,InfoBarSeverity.Error);}
+        });
+        resetIcon.IsEnabled=!string.IsNullOrWhiteSpace(settings.IconPath);
+        icon.Children.Add(Button(T("替换 PNG 图标","Replace PNG icon"),async(_,_)=>
+        {
+            try
+            {
+                var target=await PickPngAsync("custom-icon");
+                if(target.Length==0)return;
+                SaveBrandIcon(target);
+                resetIcon.IsEnabled=!string.IsNullOrWhiteSpace(settings.IconPath);
+            }
+            catch(Exception ex){Notify(ex.Message,InfoBarSeverity.Error);}
+        }));
+        icon.Children.Add(resetIcon);
         panel.Children.Add(Card(icon));
 
         var formats=Stack(12);var formatSettings=new UserControl{Content=formats};
@@ -1325,7 +1370,7 @@ public sealed partial class MainWindow:Window
         Grid.SetColumn(text,1);content.Children.Add(text);
         var chevron=new FontIcon{Glyph="",FontSize=12,VerticalAlignment=VerticalAlignment.Center};
         Grid.SetColumn(chevron,2);content.Children.Add(chevron);
-        var row=new Button{Content=content,HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(16,12,16,12),CornerRadius=new CornerRadius(8),BorderThickness=new Thickness(1),BorderBrush=(Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],Background=(Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"]};
+        var row=new Button{Content=content,HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(16,12,16,12),CornerRadius=new CornerRadius(8),BorderThickness=new Thickness(1),Style=(Style)Application.Current.Resources["New7zCardButtonStyle"]};
         row.Click+=(_,_)=>{settingsCategory=category;RenderPage();};
         return row;
     }

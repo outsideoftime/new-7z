@@ -55,6 +55,56 @@ public sealed partial class ShellTaskWindow:Window
         // Prepare the final initial bounds before the caller activates the window.
         InitializeTask(error);
         ResizeToContent();
+        HideUntilFirstFrame();
+    }
+    private const int DwmwaCloak=13;
+    [DllImport("dwmapi.dll",ExactSpelling=true)]
+    private static extern int DwmSetWindowAttribute(nint hwnd,int attribute,in int value,uint size);
+    [DllImport("dwmapi.dll",ExactSpelling=true)]
+    private static extern int DwmFlush();
+
+    private void HideUntilFirstFrame()
+    {
+        // WinUI activates the HWND before the first XAML frame is ready. Cloaking keeps
+        // the blank frame off-screen while DWM can still compose the window.
+        var hwnd=WindowNative.GetWindowHandle(this);
+        if(DwmSetWindowAttribute(hwnd,DwmwaCloak,1,sizeof(int))<0)return;
+
+        var dispatcher=Root.DispatcherQueue;
+        var waiting=true;
+        var revealTimer=dispatcher.CreateTimer();
+        revealTimer.IsRepeating=false;
+        revealTimer.Interval=TimeSpan.FromSeconds(1);
+        revealTimer.Tick+=OnRevealTimeout;
+        CompositionTarget.Rendered+=FirstFrameRendered;
+        Closed+=OnClosed;
+        revealTimer.Start();
+
+        void FirstFrameRendered(object? sender,RenderedEventArgs args)
+        {
+            if(!waiting||!Root.IsLoaded)return;
+            CompositionTarget.Rendered-=FirstFrameRendered;
+            // Leave the render callback before waiting for DWM to present the frame.
+            dispatcher.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,Reveal);
+        }
+        void OnRevealTimeout(Microsoft.UI.Dispatching.DispatcherQueueTimer sender,object args)=>Reveal();
+        void OnClosed(object sender,WindowEventArgs args)=>StopWaiting();
+        void StopWaiting()
+        {
+            waiting=false;
+            revealTimer.Stop();
+            revealTimer.Tick-=OnRevealTimeout;
+            CompositionTarget.Rendered-=FirstFrameRendered;
+            Closed-=OnClosed;
+        }
+        void Reveal()
+        {
+            if(!waiting)return;
+            StopWaiting();
+            if(windowClosed)return;
+            DwmFlush();
+            DwmSetWindowAttribute(hwnd,DwmwaCloak,0,sizeof(int));
+        }
     }
     // The content header moves the window; there is no native caption or caption buttons.
     private bool dragging;
@@ -115,6 +165,7 @@ public sealed partial class ShellTaskWindow:Window
             heightDip=TaskBody.DesiredSize.Height+ActionFooter.DesiredSize.Height+2;
         }
         var height=Math.Min((int)Math.Ceiling(heightDip.Value*scale)+frameHeight,area.Height-32);
+        if(size.Width==width&&size.Height==height)return;
         AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(area.X+(area.Width-width)/2,area.Y+(area.Height-height)/2,width,height));
     }
     private void InitializeTask(string? startupError)
@@ -139,6 +190,7 @@ public sealed partial class ShellTaskWindow:Window
     private async void Loaded(object sender,RoutedEventArgs args)
     {
         Root.Loaded-=Loaded;
+        ResizeToContent();
         if(output!=null)output.Focus(FocusState.Programmatic);
         else await RunAsync(progressPrepared:true);
     }
@@ -418,6 +470,7 @@ public sealed partial class ShellTaskWindow:Window
     }
     private void ShowMessage(string title,string text,InfoBarSeverity severity)
     {
+        if(windowClosed)return;
         Message.Title=title;Message.Message=text;Message.Severity=severity;Message.IsOpen=true;
         // A message added after the window was sized to its form lands below the visible
         // area; grow the configure window and make sure the message is on screen.
